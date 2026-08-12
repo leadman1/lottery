@@ -1,0 +1,91 @@
+{
+  "version": "v2.0",
+  "league": "K League 1",
+  "league_cn": "K联赛",
+  "created": "2026-07-18",
+  "updated": "2026-07-18",
+  "method": "赔率比直接阈值法（checkbestodds 1X2收盘赔率）",
+  "data_source": "checkbestodds.com K League 1 (2009-2026, 3,635场)",
+  "changes_from_v1": {
+    "v1_method": "泊松概率阈值法（pw/pl/pH/pA比值）",
+    "v1_data": "仅2026赛季前17轮102场",
+    "v2_method": "赔率比直接阈值法（oh/oa）",
+    "v2_data": "2009-2026共3,635场（35.6倍）",
+    "summary": "v1泊松法仅102场样本量太小；v2用3,635场赔率比法统一，方法同挪超/美职联，结果更可靠"
+  },
+  "baseline": {
+    "total_matches": 3635,
+    "win": 17.6,
+    "draw": 22.9,
+    "lose": 59.5
+  },
+  "signals": {
+    "win": {
+      "status": "enabled",
+      "label": "H",
+      "name": "让胜",
+      "icon": "🔴",
+      "condition": "oh/oa ≤ 0.29",
+      "description": "主胜赔率远低于客胜赔率，主队虽弱但仍可能净胜2+",
+      "matches": 363,
+      "accuracy": 38.3,
+      "baseline": 17.6,
+      "excess_pp": 20.7,
+      "high_confidence": {
+        "condition": "oh/oa ≤ 0.22",
+        "matches": 181,
+        "accuracy": 44.2,
+        "excess_pp": 26.6
+      },
+      "note": "K联赛让胜仅17.6%基线，oh/oa≤0.29覆盖10%场次仍达38.3%"
+    },
+    "draw": {
+      "status": "disabled",
+      "label": "D",
+      "name": "让平",
+      "icon": "🟡",
+      "note": "最高区间超额<10pp，无稳定信号，永久禁用"
+    },
+    "lose": {
+      "status": "enabled",
+      "label": "A",
+      "name": "让负",
+      "icon": "🔵",
+      "condition": "oh/oa ≥ 1.91",
+      "description": "主胜赔率远高于客胜赔率（客队让球），K联赛客场优势下主队极难赢球",
+      "matches": 364,
+      "accuracy": 86.8,
+      "baseline": 59.5,
+      "excess_pp": 27.3,
+      "high_confidence": {
+        "condition": "oh/oa ≥ 2.61",
+        "matches": 182,
+        "accuracy": 89.6,
+        "excess_pp": 30.0
+      },
+      "note": "K联赛让负信号三个联赛中最强！oh/oa≥1.91时86.8%/364场；oh/oa≥2.61时89.6%/182场"
+    }
+  },
+  "performance_summary": {
+    "total_matches": 3635,
+    "total_signal_matches": 727,
+    "signal_coverage": 20.0,
+    "overall_signal_accuracy": "62.6%（加权）",
+    "best_signal": "让负 oh/oa≥1.91 86.8% (+27.3pp)",
+    "comparison_to_v1_poisson": {
+      "v1_poisson_102场": {
+        "signals": 38,
+        "coverage": "37.3%",
+        "accuracy": 76.3,
+        "note": "泊松概率法+球队强度参数，样本102场"
+      },
+      "v2_odds_ratio_3635场": {
+        "signals": 727,
+        "coverage": "20.0%",
+        "accuracy": 62.6,
+        "note": "赔率比直接阈值法，样本3,635场（35.6倍），统一方法可跨联赛对比"
+      }
+    }
+  },
+  "data_range": "2009 ~ 2026年7月（18赛季, 3,635场）"
+}

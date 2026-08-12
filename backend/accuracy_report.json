@@ -1,0 +1,14 @@
+[
+  {
+    "league": "欧联",
+    "total": 285,
+    "correct": 171,
+    "accuracy": 60.0
+  },
+  {
+    "league": "巴甲",
+    "total": 57,
+    "correct": 0,
+    "accuracy": 0.0
+  }
+]
