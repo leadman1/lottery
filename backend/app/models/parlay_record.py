@@ -26,6 +26,8 @@ class ParlayRecord(Base):
     
     # 每日2串1扩展字段
     bet_date = Column(String(10), index=True, comment="投注日期 YYYY-MM-DD（每日唯一）")
+    period = Column(String(20), index=True, comment="竞彩期次 如260811（按期次唯一）")
+    period_index = Column(Integer, default=1, comment="当期第几单 1=第一单")
     bet_mode = Column(String(20), comment="资金模式: fixed固定/recovery回本追盈")
     round_id = Column(Integer, comment="轮次编号（回本追盈模式）")
     round_index = Column(Integer, comment="本轮第几单")

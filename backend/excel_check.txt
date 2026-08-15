@@ -1,0 +1,32 @@
+﻿======================================================================
+韩K联赛数据总表检查
+======================================================================
+python : Traceback (most recent call last):
+所在位置 行:1 字符: 39
++ ... \彩票系统V1.0（qoder）\backend"; python check_kleague_excel.py 2>&1 | Out-F ...
++                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "E:\AI编程\彩票系统V1.0（qoder）\backend\check_kleague_excel.py", line 35, in <module>
+    check_excel_data()
+  File "E:\AI编程\彩票系统V1.0（qoder）\backend\check_kleague_excel.py", line 16, in check_excel_data
+    df = pd.read_excel(EXCEL_PATH, sheet_name=None)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\excel\_base.py", 
+line 504, in read_excel
+    io = ExcelFile(
+         ^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\excel\_base.py", 
+line 1563, in __init__
+    ext = inspect_excel_format(
+          ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\excel\_base.py", 
+line 1419, in inspect_excel_format
+    with get_handle(
+         ^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Programs\Python\Python311\Lib\site-packages\pandas\io\common.py", line 
+872, in get_handle
+    handle = open(handle, ioargs.mode)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'c:\\Users\\Administrator\\WorkBuddy\\韩K联_数据总表_2020-2026.xlsx'

@@ -1,10 +1,12 @@
 /**
  * 命中率统计页面
  */
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Card, Row, Col, Statistic, Table, Tag, Space, Button, Progress, Tooltip, Popconfirm, message,
 } from 'antd'
+import type { ColumnsType, TableProps } from 'antd/es/table'
+import type { TableCurrentDataSource } from 'antd/es/table/interface'
 import {
   TrophyOutlined, RiseOutlined, ThunderboltOutlined, ReloadOutlined,
   CheckCircleOutlined, CloseCircleOutlined, HistoryOutlined, EditOutlined,
@@ -79,12 +81,6 @@ interface PredictionRecord {
   handicap: number | null
   prob: number
   ev: number
-  is_discovery: boolean
-  discovery_direction: string | null
-  discovery_ev: number | null
-  discovery_odds: number | null
-  discovery_prob: number | null
-  discovery_correct: boolean | null
   match_date: string
   created_at: string
   league?: string
@@ -100,6 +96,9 @@ export default function AccuracyStats() {
   const [recentRecords, setRecentRecords] = useState<PredictionRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [statsLoading, setStatsLoading] = useState(false)
+  const [correctingId, setCorrectingId] = useState<number | null>(null)
+  const [tableKey, setTableKey] = useState(0)
+  const [pagination, setPagination] = useState({ current: 1, pageSize: 20 })
 
   // 加载推荐级别和置信度等级统计
   const loadRecStats = async () => {
@@ -159,18 +158,6 @@ export default function AccuracyStats() {
     loadRecentRecords()
   }, [])
 
-  // 矫正发现命中状态
-  const correctDiscovery = async (predictionId: number, correct: boolean) => {
-    try {
-      await api.put(`/predictions/${predictionId}/discovery-correct`, null, { params: { correct } })
-      message.success(`已矫正为「${correct ? '命中' : '未中'}」`)
-      loadRecentRecords()
-      loadValueStats()
-    } catch {
-      message.error('矫正失败')
-    }
-  }
-
   // 计算总命中率
   const totalStats = recStats.reduce(
     (acc, r) => ({
@@ -180,6 +167,38 @@ export default function AccuracyStats() {
     { total: 0, correct: 0 }
   )
   const overallHitRate = totalStats.total > 0 ? (totalStats.correct / totalStats.total) * 100 : 0
+
+  // 矫正命中状态（静默刷新）
+  const correctPrediction = async (predictionId: number, correct: boolean, record: PredictionRecord) => {
+    if (correctingId !== null) return // 防止重复点击
+    
+    setCorrectingId(predictionId)
+    
+    try {
+      await api.put(`/predictions/${predictionId}/correct?correct=${correct}`)
+      message.success(`已矫正为「${correct ? '命中' : '未中'}」`)
+      
+      // 静默刷新数据（保持当前页位置）
+      loadRecStats()
+      loadValueStats()
+      await loadRecentRecordsSilent() // 静默刷新列表
+    } catch (err: any) {
+      console.error('矫正失败:', err)
+      message.error(`矫正失败: ${err?.response?.data?.detail || err.message || '未知错误'}`)
+    } finally {
+      setCorrectingId(null)
+    }
+  }
+  
+  // 静默加载数据（不显示loading）
+  const loadRecentRecordsSilent = async () => {
+    try {
+      const res = await api.get('/predictions/recent?limit=200')
+      setRecentRecords(res.data.data || res.data || [])
+    } catch (err) {
+      console.error('静默刷新失败:', err)
+    }
+  }
 
   // 推荐级别列
   const recColumns = [
@@ -241,7 +260,7 @@ export default function AccuracyStats() {
   ]
 
   // 最近记录列
-  const recordColumns = [
+  const recordColumns: ColumnsType<PredictionRecord> = [
     {
       title: '序号',
       key: 'index',
@@ -258,6 +277,7 @@ export default function AccuracyStats() {
     {
       title: '比赛',
       key: 'match',
+      width: 180,
       render: (_: any, r: PredictionRecord) => (
         <span>
           {r.home_team} vs {r.away_team}
@@ -268,6 +288,7 @@ export default function AccuracyStats() {
       title: '预测',
       key: 'prediction',
       width: 160,
+      align: 'left',
       render: (_: any, r: PredictionRecord) => {
         // 使用数据库中存储的预测方向
         const directionMap: Record<string, { text: string; bgColor: string; textColor: string }> = {
@@ -292,7 +313,7 @@ export default function AccuracyStats() {
         }
         
         return (
-          <Space direction="vertical" size={0}>
+          <Space direction="vertical" size={0} style={{ textAlign: 'left' }}>
             <span style={{ 
               backgroundColor: dirInfo.bgColor, 
               color: dirInfo.textColor,
@@ -316,8 +337,9 @@ export default function AccuracyStats() {
       dataIndex: 'confidence',
       key: 'confidence',
       width: 80,
+      align: 'left',
       render: (conf: number | null) => {
-        if (conf === null || conf === undefined) return <span style={{ color: '#999' }}>-</span>
+        if (conf === null || conf === undefined) return <span style={{ color: '#999', textAlign: 'left', display: 'block' }}>-</span>
         const percent = (conf * 100).toFixed(0)
         // 根据置信度等级显示颜色
         let color = '#999'
@@ -325,7 +347,7 @@ export default function AccuracyStats() {
         else if (conf >= 0.5) color = '#fa8c16'  // B级
         else color = '#52c41a'  // C级
         return (
-          <span style={{ color, fontWeight: 'bold' }}>{percent}%</span>
+          <span style={{ color, fontWeight: 'bold', textAlign: 'left', display: 'block' }}>{percent}%</span>
         )
       },
     },
@@ -333,10 +355,11 @@ export default function AccuracyStats() {
       title: '胜平负赔率',
       key: 'odds_full',
       width: 130,
+      align: 'left',
       render: (_: any, r: PredictionRecord) => {
-        if (!r.odds_home && !r.odds_draw && !r.odds_away) return <span style={{ color: '#999' }}>-</span>
+        if (!r.odds_home && !r.odds_draw && !r.odds_away) return <span style={{ color: '#999', textAlign: 'left', display: 'block' }}>-</span>
         return (
-          <span style={{ fontSize: 11 }}>
+          <span style={{ fontSize: 11, textAlign: 'left', display: 'block' }}>
             <span style={{ color: '#f5222d' }}>{r.odds_home?.toFixed(2) || '-'}</span>
             {' / '}
             <span style={{ color: '#faad14' }}>{r.odds_draw?.toFixed(2) || '-'}</span>
@@ -350,10 +373,11 @@ export default function AccuracyStats() {
       title: '让球赔率',
       key: 'odds_handicap',
       width: 140,
+      align: 'left',
       render: (_: any, r: PredictionRecord) => {
-        if (!r.handicap_home && !r.handicap_draw && !r.handicap_away) return <span style={{ color: '#999' }}>-</span>
+        if (!r.handicap_home && !r.handicap_draw && !r.handicap_away) return <span style={{ color: '#999', textAlign: 'left', display: 'block' }}>-</span>
         return (
-          <span style={{ fontSize: 11 }}>
+          <span style={{ fontSize: 11, textAlign: 'left', display: 'block' }}>
             {r.handicap != null && <span style={{ color: '#722ed1', marginRight: 3 }}>({r.handicap > 0 ? '+' : ''}{r.handicap})</span>}
             <span style={{ color: '#f5222d' }}>{r.handicap_home?.toFixed(2) || '-'}</span>
             {' / '}
@@ -368,23 +392,26 @@ export default function AccuracyStats() {
       title: '预测比分',
       key: 'predicted',
       width: 90,
+      align: 'left',
       render: (_: any, r: PredictionRecord) => (
-        <span>{r.predicted_home.toFixed(1)} - {r.predicted_away.toFixed(1)}</span>
+        <span style={{ textAlign: 'left', display: 'block' }}>{r.predicted_home.toFixed(1)} - {r.predicted_away.toFixed(1)}</span>
       ),
     },
     {
       title: '实际比分',
       key: 'score',
       width: 80,
+      align: 'left',
       render: (_: any, r: PredictionRecord) => {
         if (r.home_score === null) return <Tag>未赛</Tag>
-        return <span style={{ fontWeight: 'bold' }}>{r.home_score}:{r.away_score}</span>
+        return <span style={{ fontWeight: 'bold', textAlign: 'left', display: 'block' }}>{r.home_score}:{r.away_score}</span>
       },
     },
     {
       title: '实际赛果',
       key: 'actual_result',
       width: 70,
+      align: 'left',
       render: (_: any, r: PredictionRecord) => {
         if (r.home_score === null) return <Tag>未赛</Tag>
         let result: string
@@ -400,7 +427,7 @@ export default function AccuracyStats() {
           result = '平'
           color = '#faad14'
         }
-        return <span style={{ fontWeight: 'bold', color }}>{result}</span>
+        return <span style={{ fontWeight: 'bold', color, textAlign: 'left', display: 'block' }}>{result}</span>
       },
     },
     {
@@ -408,77 +435,38 @@ export default function AccuracyStats() {
       dataIndex: 'is_correct',
       key: 'is_correct',
       width: 70,
+      align: 'left',
       render: (correct: boolean | null) => {
         if (correct === null) return <Tag>待定</Tag>
         return correct ? (
-          <Tag color="success" icon={<CheckCircleOutlined />}>命中</Tag>
+          <Tag color="success" icon={<CheckCircleOutlined />} style={{ textAlign: 'left' }}>命中</Tag>
         ) : (
-          <Tag color="error" icon={<CloseCircleOutlined />}>未中</Tag>
+          <Tag color="error" icon={<CloseCircleOutlined />} style={{ textAlign: 'left' }}>未中</Tag>
         )
       },
     },
     {
-      title: '发现',
-      dataIndex: 'is_discovery',
-      key: 'is_discovery',
-      width: 60,
-      render: (isDiscovery: boolean) => {
-        if (!isDiscovery) return <span style={{ color: '#999' }}>-</span>
-        return <Tag color="purple">是</Tag>
-      },
-    },
-    {
-      title: '发现详情',
-      key: 'discovery_detail',
-      width: 150,
-      render: (_: any, r: PredictionRecord) => {
-        if (!r.is_discovery || !r.discovery_direction) {
-          return <span style={{ color: '#999' }}>-</span>
-        }
-        // 转换方向为中文
-        const directionMap: Record<string, string> = {
-          'home_win': '主胜',
-          'draw': '平局',
-          'away_win': '客胜',
-        }
-        const directionText = directionMap[r.discovery_direction] || r.discovery_direction
-        const discEv = r.discovery_ev || 0
-        const discProb = r.discovery_prob || 0
-        const discOdds = r.discovery_odds || 0
-        return (
-          <Tooltip title={`模型概率: ${(discProb * 100).toFixed(1)}%, 隐含概率: ${discOdds ? (100 / discOdds).toFixed(1) : 0}%, 偏差: +${(discEv * 100).toFixed(1)}%`}>
-            <span style={{ color: '#722ed1', fontWeight: 500 }}>
-              {directionText} 偏差=+{(discEv * 100).toFixed(1)}%
-            </span>
-          </Tooltip>
-        )
-      },
-    },
-    {
-      title: '发现命中',
-      key: 'discovery_result',
-      width: 130,
-      render: (_: any, r: PredictionRecord) => {
-        if (!r.is_discovery) return <span style={{ color: '#999' }}>-</span>
-        const newValue = !(r.discovery_correct ?? false)
-        return (
-          <Space size={4}>
-            {r.discovery_correct === null ? <Tag>待定</Tag> :
-              r.discovery_correct ? (
-                <Tag color="success" icon={<CheckCircleOutlined />}>命中</Tag>
-              ) : (
-                <Tag color="error" icon={<CloseCircleOutlined />}>未中</Tag>
-              )
-            }
-            <Popconfirm
-              title={`确定将发现命中矫正为「${newValue ? '命中' : '未中'}」吗？`}
-              onConfirm={() => correctDiscovery(r.id, newValue)}
-            >
-              <Button type="link" size="small" icon={<EditOutlined />} style={{ fontSize: 11, padding: 0 }}>矫正</Button>
-            </Popconfirm>
-          </Space>
-        )
-      },
+      title: '矫正',
+      key: 'action',
+      width: 80,
+      align: 'left',
+      render: (_: any, r: PredictionRecord) => (
+        <Popconfirm
+          title={`确定将命中状态矫正为「${r.is_correct ? '未中' : '命中'}」吗？`}
+          onConfirm={() => correctPrediction(r.id, !r.is_correct, r)}
+          disabled={correctingId === r.id}
+        >
+          <Button 
+            type="link" 
+            size="small" 
+            icon={<EditOutlined />} 
+            style={{ textAlign: 'left' }}
+            loading={correctingId === r.id}
+          >
+            {correctingId === r.id ? '矫正中...' : '矫正'}
+          </Button>
+        </Popconfirm>
+      ),
     },
   ]
 
@@ -539,59 +527,6 @@ export default function AccuracyStats() {
           </Card>
         </Col>
       </Row>
-
-      {/* 计算发现命中率 */}
-      {(() => {
-        const discoveryRecords = recentRecords.filter(r => r.is_discovery)
-        const discoveryTotal = discoveryRecords.length
-        // 发现命中 = 实际结果与发现方向一致
-        const discoveryCorrect = discoveryRecords.filter(r => r.discovery_correct === true).length
-        const discoveryRate = discoveryTotal > 0 ? (discoveryCorrect / discoveryTotal) * 100 : 0
-        return (
-          <Row gutter={16} style={{ marginBottom: 16 }}>
-            <Col span={6}>
-              <Card>
-                <Statistic
-                  title="发现投注数"
-                  value={discoveryTotal}
-                  prefix={<ThunderboltOutlined />}
-                  valueStyle={{ color: '#722ed1' }}
-                />
-              </Card>
-            </Col>
-            <Col span={6}>
-              <Card>
-                <Statistic
-                  title="发现命中数"
-                  value={discoveryCorrect}
-                  prefix={<CheckCircleOutlined />}
-                  valueStyle={{ color: '#52c41a' }}
-                />
-              </Card>
-            </Col>
-            <Col span={12}>
-              <Card>
-                <Statistic
-                  title="发现命中率"
-                  value={discoveryRate}
-                  precision={1}
-                  suffix="%"
-                  prefix={<ThunderboltOutlined />}
-                  valueStyle={{ color: discoveryRate >= 50 ? '#52c41a' : discoveryRate >= 40 ? '#faad14' : '#ff4d4f' }}
-                />
-                {discoveryTotal > 0 && (
-                  <Progress
-                    percent={discoveryRate}
-                    size="small"
-                    style={{ marginTop: 8 }}
-                    strokeColor={discoveryRate >= 50 ? '#52c41a' : discoveryRate >= 40 ? '#faad14' : '#ff4d4f'}
-                  />
-                )}
-              </Card>
-            </Col>
-          </Row>
-        )
-      })()}
 
       {/* 按置信度等级统计 */}
       {confidenceStats && (
@@ -857,62 +792,6 @@ export default function AccuracyStats() {
         </Card>
       )}
 
-      {/* 价值投注专项统计 */}
-      {valueStats && valueStats.value_bets.total > 0 && (
-        <Card
-          title={<><ThunderboltOutlined /> 价值投注专项统计</>}
-          style={{ marginBottom: 16 }}
-        >
-          <Row gutter={16}>
-            <Col span={8}>
-              <Card title="价值投注">
-                <Statistic
-                  title="命中率"
-                  value={valueStats.value_bets.hit_rate}
-                  precision={1}
-                  suffix="%"
-                  valueStyle={{ color: valueStats.value_bets.hit_rate >= 50 ? '#52c41a' : '#ff4d4f' }}
-                />
-                <div style={{ marginTop: 16 }}>
-                  <p>总投注: {valueStats.value_bets.total} 场</p>
-                  <p>命中: {valueStats.value_bets.won} 场</p>
-                  <p>未中: {valueStats.value_bets.lost} 场</p>
-                </div>
-              </Card>
-            </Col>
-            <Col span={8}>
-              <Card title="投注金额">
-                <Statistic
-                  title="总投注"
-                  value={valueStats.value_bets.stake}
-                  precision={2}
-                  suffix="元"
-                />
-                <div style={{ marginTop: 16 }}>
-                  <p>平均赔率: {valueStats.value_bets.avg_odds.toFixed(2)}</p>
-                  <p>最低赔率: {valueStats.value_bets.min_odds.toFixed(2)}</p>
-                  <p>最高赔率: {valueStats.value_bets.max_odds.toFixed(2)}</p>
-                </div>
-              </Card>
-            </Col>
-            <Col span={8}>
-              <Card title="普通投注">
-                <Statistic
-                  title="命中率"
-                  value={valueStats.normal_bets.hit_rate}
-                  precision={1}
-                  suffix="%"
-                  valueStyle={{ color: valueStats.normal_bets.hit_rate >= 50 ? '#52c41a' : '#ff4d4f' }}
-                />
-                <div style={{ marginTop: 16 }}>
-                  <p>总投注: {valueStats.normal_bets.total} 场</p>
-                  <p>命中: {valueStats.normal_bets.won} 场</p>
-                </div>
-              </Card>
-            </Col>
-          </Row>
-        </Card>
-      )}
 
       {/* 最近预测记录 */}
       <Card
@@ -920,10 +799,16 @@ export default function AccuracyStats() {
         loading={loading}
       >
         <Table
+          key={tableKey}
           columns={recordColumns}
           dataSource={recentRecords}
           rowKey="id"
-          pagination={{ pageSize: 20, showSizeChanger: true, pageSizeOptions: ['20', '50', '100'] }}
+          pagination={{
+            ...pagination,
+            showSizeChanger: true,
+            pageSizeOptions: ['20', '50', '100'],
+          }}
+          onChange={(p) => setPagination({ current: p.current || 1, pageSize: p.pageSize || 20 })}
           size="small"
         />
       </Card>

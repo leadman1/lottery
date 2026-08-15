@@ -107,7 +107,7 @@ class TeamEloRound(Base):
     # 轮次信息
     round_number = Column(Integer, nullable=False, comment="轮次号")
     round_name = Column(String(50), comment="轮次名称，如 第10轮")
-    match_date = Column(DateTime(timezone=True), comment="该轮比赛日期")
+    match_date = Column(String(20), comment="该轮比赛日期")
     
     # Elo快照
     elo = Column(Float, nullable=False, comment="该轮结束后Elo")
@@ -142,7 +142,7 @@ class TeamEloLog(Base):
     
     # 比赛信息
     match_id = Column(String(50), comment="比赛ID")
-    match_date = Column(DateTime(timezone=True), comment="比赛日期")
+    match_date = Column(String(20), comment="比赛日期")
     round_number = Column(Integer, comment="轮次")
     is_home = Column(Integer, comment="是否为主场比赛(1=是,0=否)")
     

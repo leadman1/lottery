@@ -32,12 +32,12 @@ def get_today(
 
 @router.post("/generate")
 def generate(
-    date_str: str = Query(None, alias="date", description="日期 YYYY-MM-DD，默认今天"),
+    period: str = Query(None, description="竞彩期次 如260811，默认从今日比赛获取"),
     db: Session = Depends(get_db),
 ):
-    """手动生成每日2串1（幂等）"""
+    """手动生成每日2串1（幂等：该期次已生成则直接返回）"""
     service = get_daily_parlay_service()
-    return service.generate_daily_parlay(db, date_str)
+    return service.generate_daily_parlay(db, period)
 
 
 @router.post("/settle")
@@ -72,12 +72,12 @@ def get_config():
 
 @router.get("/candidates")
 def get_candidates(
-    date_str: str = Query(None, alias="date", description="日期 YYYY-MM-DD，默认今天"),
+    period: str = Query(None, description="竞彩期次 如260811，默认从今日比赛获取"),
     db: Session = Depends(get_db),
 ):
     """获取候选比赛详情（含档位评估），用于审核组单逻辑"""
     service = get_daily_parlay_service()
-    return service.get_candidates(db, date_str)
+    return service.get_candidates_by_period(db, period)
 
 
 @router.post("/config")

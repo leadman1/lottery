@@ -182,6 +182,9 @@ async def get_match_detail(match_id: int, db: Session = Depends(get_db)):
     if not match:
         raise HTTPException(status_code=404, detail="比赛不存在")
 
+    # ... rest of the function
+    return get_match_response(match, match_id, db)
+
     # 赔率
     odds_list = db.query(Odds).filter(Odds.match_id == match_id).all()
     odds_data = []
@@ -501,4 +504,198 @@ async def update_all_predictions_accuracy(
             "skipped_no_predictions": skipped,
         },
         "results": results,
+    }
+
+
+# ==================== 联赛数据详情（支持字符串match_id） ====================
+
+@router.get("/league-match/{match_id}")
+async def get_league_match_detail(match_id: str, db: Session = Depends(get_db)):
+    """
+    获取league_match表的比赛详情
+    支持字符串格式的match_id（如 K1_26787）
+    """
+    from app.models.league_data_models import LeagueMatch
+    import json
+
+    match = db.query(LeagueMatch).filter(LeagueMatch.match_id == match_id).first()
+
+    if not match:
+        raise HTTPException(status_code=404, detail="比赛不存在")
+
+    # 获取赔率数据
+    odds_data = []
+    if match.odds_data:
+        try:
+            odds_obj = json.loads(match.odds_data) if isinstance(match.odds_data, str) else match.odds_data
+            # 支持对象格式 {"ah_initial":..., "ah_final":..., "euro":...}
+            if isinstance(odds_obj, dict):
+                # 亚盘初盘
+                if 'ah_initial' in odds_obj:
+                    ah = odds_obj['ah_initial']
+                    odds_data.append({
+                        "bookmaker": "初盘",
+                        "handicap": ah.get('handicap'),
+                        "handicap_home": ah.get('home_odds'),
+                        "handicap_away": ah.get('away_odds'),
+                    })
+                # 亚盘终盘
+                if 'ah_final' in odds_obj:
+                    ah = odds_obj['ah_final']
+                    odds_data.append({
+                        "bookmaker": "终盘",
+                        "handicap": ah.get('handicap'),
+                        "handicap_home": ah.get('home_odds'),
+                        "handicap_away": ah.get('away_odds'),
+                    })
+                # 欧赔
+                if 'euro' in odds_obj:
+                    euro = odds_obj['euro']
+                    company = euro.get('company', '')
+                    if 'initial' in euro:
+                        ei = euro['initial']
+                        odds_data.append({
+                            "bookmaker": f"初赔",
+                            "company": company,
+                            "home_win": ei.get('home'),
+                            "draw": ei.get('draw'),
+                            "away_win": ei.get('away'),
+                        })
+                    if 'final' in euro:
+                        ef = euro['final']
+                        odds_data.append({
+                            "bookmaker": f"终赔",
+                            "company": company,
+                            "home_win": ef.get('home'),
+                            "draw": ef.get('draw'),
+                            "away_win": ef.get('away'),
+                        })
+            elif isinstance(odds_obj, list):
+                for o in odds_obj:
+                    odds_data.append({
+                        "bookmaker": o.get("bookmaker", ""),
+                        "home_win": o.get("home_win"),
+                        "draw": o.get("draw"),
+                        "away_win": o.get("away_win"),
+                        "handicap": o.get("handicap"),
+                        "handicap_home": o.get("handicap_home"),
+                        "handicap_away": o.get("handicap_away"),
+                    })
+        except (json.JSONDecodeError, TypeError) as e:
+            print(f"赔率解析错误: {e}")
+            pass
+        
+    # 获取历史交锋（两队历史对战）
+    head_to_head = []
+    h2h_matches = db.query(LeagueMatch).filter(
+        LeagueMatch.league_code == match.league_code,
+        LeagueMatch.season < match.season,  # 只看当前赛季之前的
+        (
+            ((LeagueMatch.home_team == match.home_team) & (LeagueMatch.away_team == match.away_team)) |
+            ((LeagueMatch.home_team == match.away_team) & (LeagueMatch.away_team == match.home_team))
+        ),
+        LeagueMatch.home_score.isnot(None),
+        LeagueMatch.match_date.isnot(None)
+    ).order_by(LeagueMatch.match_date.desc()).limit(10).all()
+        
+    for m in h2h_matches:
+        # 判断结果（前端期望: home/draw/away）
+        if m.home_team == match.home_team:
+            if m.home_score > m.away_score:
+                result = 'home'
+            elif m.home_score < m.away_score:
+                result = 'away'
+            else:
+                result = 'draw'
+        else:
+            if m.home_score > m.away_score:
+                result = 'away'
+            elif m.home_score < m.away_score:
+                result = 'home'
+            else:
+                result = 'draw'
+            
+        # 计算总进球
+        total_goals = (m.home_score or 0) + (m.away_score or 0)
+            
+        head_to_head.append({
+            "match_date": m.match_date,
+            "league": m.league_code,
+            "home_team": m.home_team,
+            "away_team": m.away_team,
+            "full_score": f"{m.home_score}-{m.away_score}",
+            "half_score": None,
+            "result": result,
+            "total_goals": total_goals,
+        })
+        
+    # 获取比赛近况（每队最近6场比赛）
+    def get_team_recent_form(team_name: str, limit: int = 6) -> list:
+        recent = []
+        team_matches = db.query(LeagueMatch).filter(
+            LeagueMatch.league_code == match.league_code,
+            LeagueMatch.season <= match.season,
+            (
+                (LeagueMatch.home_team == team_name) |
+                (LeagueMatch.away_team == team_name)
+            ),
+            LeagueMatch.match_id != match.match_id,  # 排除当前比赛
+            LeagueMatch.home_score.isnot(None),
+            LeagueMatch.match_date.isnot(None)
+        ).order_by(LeagueMatch.match_date.desc()).limit(limit * 2).all()  # 多查一些备用
+            
+        count = 0
+        for m in team_matches:
+            if count >= limit:
+                break
+            is_home = m.home_team == team_name
+            team_score = m.home_score if is_home else m.away_score
+            opp_score = m.away_score if is_home else m.home_score
+                
+            if team_score is None or opp_score is None:
+                continue
+                
+            if team_score > opp_score:
+                result = 'win'
+            elif team_score < opp_score:
+                result = 'loss'
+            else:
+                result = 'draw'
+                
+            recent.append({
+                "match_date": m.match_date,
+                "league": m.league_code,
+                "home_team": m.home_team,
+                "away_team": m.away_team,
+                "full_score": f"{m.home_score}-{m.away_score}",
+                "result": result,
+                "is_home": is_home,
+            })
+            count += 1
+            
+        return recent
+        
+    home_form = get_team_recent_form(match.home_team)
+    away_form = get_team_recent_form(match.away_team)
+        
+    return {
+        "match": {
+            "id": match.id,
+            "league": match.league_code,
+            "round": match.round_name,
+            "season": match.season,
+            "home_team": match.home_team,
+            "away_team": match.away_team,
+            "match_time": match.match_date,
+            "status": match.status or "finished",
+            "home_score": match.home_score,
+            "away_score": match.away_score,
+            "external_id": match.match_id,
+        },
+        "odds": odds_data,
+        "feature": None,
+        "head_to_head": head_to_head,
+        "recent_form": {"home": home_form, "away": away_form},
+        "injury_suspension": {"home": [], "away": []},
+        "analysis": None,
     }

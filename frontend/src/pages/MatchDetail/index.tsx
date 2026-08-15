@@ -68,9 +68,15 @@ export default function MatchDetail() {
   useEffect(() => {
     if (!id) return
     setLoading(true)
-    api.get(`/fetch/match/${id}`)
+    // 优先使用league-match API（支持字符串match_id）
+    api.get(`/fetch/league-match/${id}`)
       .then(({ data }) => setData(data))
-      .catch(() => {})
+      .catch(() => {
+        // 降级到原始API
+        api.get(`/fetch/match/${id}`)
+          .then(({ data }) => setData(data))
+          .catch(() => {})
+      })
       .finally(() => setLoading(false))
   }, [id])
 
@@ -78,7 +84,8 @@ export default function MatchDetail() {
   if (!data) return <div style={{ textAlign: 'center', padding: 100 }}>比赛不存在</div>
 
   const { match: m, odds, feature, head_to_head, recent_form, injury_suspension, analysis } = data
-  const mainOdds = odds[0]
+  // 获取欧赔数据用于显示
+  const euroOdds = odds.find((o: any) => o.home_win !== undefined)
 
   // 结果颜色
   const resultColor = (r: string) => {
@@ -118,12 +125,12 @@ export default function MatchDetail() {
               </Tag>
             </div>
           </Col>
-          {mainOdds && (
+          {euroOdds && (
             <Col>
               <Space size="large">
-                <Statistic title="主胜" value={mainOdds.home_win} precision={2} valueStyle={{ color: '#52c41a' }} />
-                <Statistic title="平局" value={mainOdds.draw} precision={2} valueStyle={{ color: '#faad14' }} />
-                <Statistic title="客胜" value={mainOdds.away_win} precision={2} valueStyle={{ color: '#ff4d4f' }} />
+                <Statistic title="主胜" value={euroOdds.home_win} precision={2} valueStyle={{ color: '#52c41a' }} />
+                <Statistic title="平局" value={euroOdds.draw} precision={2} valueStyle={{ color: '#faad14' }} />
+                <Statistic title="客胜" value={euroOdds.away_win} precision={2} valueStyle={{ color: '#ff4d4f' }} />
               </Space>
             </Col>
           )}
@@ -134,7 +141,7 @@ export default function MatchDetail() {
         {
           key: 'odds',
           label: <span><BarChartOutlined /> 赔率数据</span>,
-          children: <OddsTab odds={mainOdds} halfFullLabels={halfFullLabels} />,
+          children: <OddsTab odds={odds} halfFullLabels={halfFullLabels} />,
         },
         {
           key: 'feature',
@@ -172,78 +179,54 @@ export default function MatchDetail() {
 }
 
 /* ============ 赔率 Tab ============ */
-function OddsTab({ odds, halfFullLabels }: { odds: MatchDetailData['odds'][0] | undefined; halfFullLabels: Record<string, string> }) {
-  if (!odds) return <div style={{ color: '#999', padding: 20 }}>暂无赔率数据</div>
+function OddsTab({ odds, halfFullLabels }: { odds: MatchDetailData['odds']; halfFullLabels: Record<string, string> }) {
+  if (!odds || odds.length === 0) return <div style={{ color: '#999', padding: 20 }}>暂无赔率数据</div>
+
+  // 分离欧赔和亚盘
+  const euroOdds = odds.filter(o => o.home_win !== undefined || o.draw !== undefined || o.away_win !== undefined)
+  const ahOdds = odds.filter(o => o.handicap_home !== undefined || o.handicap_away !== undefined)
 
   return (
     <Row gutter={[16, 16]}>
-      <Col xs={24} md={12}>
-        <Card title="胜平负 (HAD)" size="small">
-          <Row gutter={16}>
-            <Col span={8}><Statistic title="主胜" value={odds.home_win} precision={2} /></Col>
-            <Col span={8}><Statistic title="平局" value={odds.draw} precision={2} /></Col>
-            <Col span={8}><Statistic title="客胜" value={odds.away_win} precision={2} /></Col>
-          </Row>
-        </Card>
-      </Col>
-      <Col xs={24} md={12}>
-        <Card title={`让球胜平负 (HHAD) 让${odds.handicap ?? 0}球`} size="small">
-          <Row gutter={16}>
-            <Col span={8}><Statistic title="主胜" value={odds.handicap_home ?? 0} precision={2} /></Col>
-            <Col span={8}><Statistic title="平局" value={odds.handicap_draw ?? 0} precision={2} /></Col>
-            <Col span={8}><Statistic title="客胜" value={odds.handicap_away ?? 0} precision={2} /></Col>
-          </Row>
-        </Card>
-      </Col>
-      {odds.total_goals_odds && (
-        <Col xs={24}>
-          <Card title="总进球数 (TTG)" size="small">
-            <Row gutter={8}>
-              {Object.entries(odds.total_goals_odds).filter(([k]) => k.startsWith('s')).map(([k, v]) => (
-                <Col key={k} span={3}><Statistic title={`${k.replace('s', '')}球`} value={v as number} precision={2} valueStyle={{ fontSize: 16 }} /></Col>
-              ))}
-            </Row>
+      {/* 欧赔 - 胜平负 */}
+      {euroOdds.length > 0 && (
+        <Col xs={24} md={12}>
+          <Card title="欧赔 - 胜平负" size="small">
+            <Table 
+              dataSource={euroOdds.map((o, i) => ({ ...o, key: i }))}
+              rowKey="key"
+              size="small"
+              pagination={false}
+              columns={[
+                { title: '类型', dataIndex: 'bookmaker', width: 70, render: (v: string) => v?.includes('初') ? '初赔' : '终赔' },
+                { title: '主胜', dataIndex: 'home_win', render: (v: number) => v?.toFixed(2) || '-' },
+                { title: '平局', dataIndex: 'draw', render: (v: number) => v?.toFixed(2) || '-' },
+                { title: '客胜', dataIndex: 'away_win', render: (v: number) => v?.toFixed(2) || '-' },
+              ]}
+            />
           </Card>
         </Col>
       )}
-      {odds.half_full_odds && (
-        <Col xs={24}>
-          <Card title="半全场 (HAFU)" size="small">
-            <Row gutter={8}>
-              {Object.entries(odds.half_full_odds).filter(([k]) => halfFullLabels[k]).map(([k, v]) => (
-                <Col key={k} span={3} style={{ marginBottom: 8 }}>
-                  <Tooltip title={halfFullLabels[k]}>
-                    <div style={{ textAlign: 'center', padding: '8px 4px', background: '#f5f5f5', borderRadius: 4 }}>
-                      <div style={{ fontSize: 12, color: '#666' }}>{halfFullLabels[k]}</div>
-                      <div style={{ fontWeight: 'bold' }}>{(v as number).toFixed(2)}</div>
-                    </div>
-                  </Tooltip>
-                </Col>
-              ))}
-            </Row>
+      {/* 亚盘 - 让球盘口 */}
+      {ahOdds.length > 0 && (
+        <Col xs={24} md={12}>
+          <Card title="亚盘 - 让球盘口" size="small">
+            <Table 
+              dataSource={ahOdds.map((o, i) => ({ ...o, key: i }))}
+              rowKey="key"
+              size="small"
+              pagination={false}
+              columns={[
+                { title: '类型', dataIndex: 'bookmaker', width: 70, render: (v: string) => v?.includes('初') ? '初盘' : '终盘' },
+                { title: '盘口', dataIndex: 'handicap', width: 80 },
+                { title: '上盘水位', dataIndex: 'handicap_home', render: (v: number) => v?.toFixed(2) || '-' },
+                { title: '下盘水位', dataIndex: 'handicap_away', render: (v: number) => v?.toFixed(2) || '-' },
+              ]}
+            />
           </Card>
         </Col>
       )}
-      {odds.score_odds && (
-        <Col xs={24}>
-          <Card title="比分赔率 (CRS)" size="small">
-            <Row gutter={4}>
-              {Object.entries(odds.score_odds).filter(([k]) => k.startsWith('s') && k.length === 5).sort().map(([k, v]) => {
-                const match = k.match(/s(\d)s(\d)/)
-                if (!match) return null
-                return (
-                  <Col key={k} span={2} style={{ marginBottom: 4 }}>
-                    <div style={{ textAlign: 'center', padding: '4px 2px', background: '#fafafa', borderRadius: 4, fontSize: 12 }}>
-                      <div style={{ fontWeight: 'bold' }}>{match[1]}:{match[2]}</div>
-                      <div style={{ color: '#1890ff' }}>{(v as number).toFixed(1)}</div>
-                    </div>
-                  </Col>
-                )
-              })}
-            </Row>
-          </Card>
-        </Col>
-      )}
+      {odds.length === 0 && <Col span={24}><div style={{ color: '#999', padding: 20 }}>暂无赔率数据</div></Col>}
     </Row>
   )
 }
@@ -453,6 +436,13 @@ interface PredictionAnalysisData {
 function PredictionAnalysisTab({ matchId, homeTeam, awayTeam }: { matchId: number; homeTeam: string; awayTeam: string }) {
   const [analysis, setAnalysis] = useState<PredictionAnalysisData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [expandedDetails, setExpandedDetails] = useState<string[]>(['elo', 'odds', 'form', 'h2h'])
+
+  const toggleDetail = (key: string) => {
+    setExpandedDetails(prev => 
+      prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
+    )
+  }
 
   useEffect(() => {
     api.get(`/predictions/analysis/${matchId}`)
@@ -483,6 +473,14 @@ function PredictionAnalysisTab({ matchId, homeTeam, awayTeam }: { matchId: numbe
     league: <CrownOutlined />,
     '综合概率': <DashboardOutlined />,
   }
+
+  // 渲染展开/折叠按钮
+  const renderExpandBtn = (key: string, title: string) => (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }} onClick={() => toggleDetail(key)}>
+      <span>{title}</span>
+      <Button type="link" size="small">{expandedDetails.includes(key) ? '收起' : '展开'}</Button>
+    </div>
+  )
 
   return (
     <div>
@@ -516,7 +514,7 @@ function PredictionAnalysisTab({ matchId, homeTeam, awayTeam }: { matchId: numbe
             <div style={{ textAlign: 'center', padding: '16px 0' }}>
               <div style={{ fontSize: 24, fontWeight: 'bold', color: '#1890ff' }}>{homeTeam}</div>
               <div style={{ fontSize: 16, margin: '8px 0', color: '#666' }}>
-                概率: {analysis.final_prob.home.toFixed(1)}% - {analysis.final_prob.draw.toFixed(1)}% - {analysis.final_prob.away.toFixed(1)}%
+                概率: {(analysis.final_prob.home || 0).toFixed(1)}% - {(analysis.final_prob.draw || 0).toFixed(1)}% - {(analysis.final_prob.away || 0).toFixed(1)}%
               </div>
               <div style={{ fontSize: 20, fontWeight: 'bold', color: '#ff4d4f' }}>{awayTeam}</div>
               <div style={{ marginTop: 12 }}>
@@ -531,33 +529,275 @@ function PredictionAnalysisTab({ matchId, homeTeam, awayTeam }: { matchId: numbe
           <Card size="small" title="置信度分析">
             <Row gutter={16}>
               <Col span={12}>
-                <Statistic title="综合置信度" value={(analysis.confidence.value * 100).toFixed(1)} suffix="%" valueStyle={{ color: analysis.confidence.value > 0.6 ? '#52c41a' : '#faad14' }} />
+                <Statistic title="综合置信度" value={((analysis.confidence.value || 0) * 100).toFixed(1)} suffix="%" valueStyle={{ color: (analysis.confidence.value || 0) > 0.6 ? '#52c41a' : '#faad14' }} />
               </Col>
               <Col span={12}>
-                <Statistic title="概率差" value={(analysis.confidence.prob_diff * 100).toFixed(1)} suffix="%" />
+                <Statistic title="概率差" value={((analysis.confidence.prob_diff || 0) * 100).toFixed(1)} suffix="%" />
               </Col>
             </Row>
             <Progress
-              percent={Math.round(analysis.confidence.value * 100)}
-              strokeColor={analysis.confidence.value > 0.6 ? '#52c41a' : analysis.confidence.value > 0.4 ? '#faad14' : '#ff4d4f'}
+              percent={Math.round((analysis.confidence.value || 0) * 100)}
+              strokeColor={(analysis.confidence.value || 0) > 0.6 ? '#52c41a' : (analysis.confidence.value || 0) > 0.4 ? '#faad14' : '#ff4d4f'}
               style={{ marginTop: 8 }}
             />
             <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
-              因子一致率: {(analysis.confidence.agreement * 100).toFixed(0)}%
+              因子一致率: {((analysis.confidence.agreement || 0) * 100).toFixed(0)}%
             </div>
           </Card>
         </Col>
         <Col xs={24} md={8}>
           <Card size="small" title="比分预测">
             <div style={{ textAlign: 'center', padding: '16px 0' }}>
-              <div style={{ fontSize: 32, fontWeight: 'bold' }}>{analysis.prediction.score}</div>
+              <div style={{ fontSize: 32, fontWeight: 'bold' }}>{analysis.prediction.score || '未知'}</div>
               <div style={{ fontSize: 12, color: '#666', marginTop: 8 }}>
-                大球概率: {(analysis.prediction.over_2_5_prob * 100).toFixed(1)}%
+                大球概率: {((analysis.prediction.over_2_5_prob || 0) * 100).toFixed(1)}%
               </div>
             </div>
           </Card>
         </Col>
       </Row>
+
+      {/* ========== 详细计算过程 ========== */}
+      <Card size="small" title="📊 详细计算过程" style={{ marginBottom: 16 }}>
+        <Row gutter={[16, 16]}>
+          
+          {/* ELO评分详情 */}
+          <Col xs={24} md={12}>
+            <Card 
+              size="small" 
+              title={<>{factorIcons.elo} ELO实力评分</>}
+              extra={<Button type="link" size="small" onClick={() => toggleDetail('elo')}>{expandedDetails.includes('elo') ? '收起' : '展开'}</Button>}
+            >
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Statistic title={homeTeam + "胜率"} value={((analysis.elo.prob_home || 0) * 100).toFixed(1)} suffix="%" valueStyle={{ color: '#1890ff', fontSize: 18 }} />
+                </Col>
+                <Col span={12}>
+                  <Statistic title={awayTeam + "胜率"} value={((analysis.elo.prob_away || 0) * 100).toFixed(1)} suffix="%" valueStyle={{ color: '#ff4d4f', fontSize: 18 }} />
+                </Col>
+              </Row>
+              <div style={{ marginTop: 12, padding: 8, background: '#f5f5f5', borderRadius: 4, fontSize: 11 }}>
+                <div style={{ fontWeight: 'bold', marginBottom: 4 }}>ELO概率分析:</div>
+                <div>主胜概率: {((analysis.elo.prob_home || 0) * 100).toFixed(1)}%</div>
+                <div>平局概率: {((analysis.elo.prob_draw || 0) * 100).toFixed(1)}%</div>
+                <div>客胜概率: {((analysis.elo.prob_away || 0) * 100).toFixed(1)}%</div>
+              </div>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>权重: {((analysis.weights.elo || 0) * 100).toFixed(0)}%</div>
+              {expandedDetails.includes('elo') && (
+                <div style={{ marginTop: 12, padding: 8, background: '#e6f7ff', borderRadius: 4, fontSize: 11 }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: 4 }}>ELO计算说明:</div>
+                  <div>• ELO评分反映球队历史表现和实力差距</div>
+                  <div>• 评分差值越大，预测概率差异越明显</div>
+                  <div>• 公式: P(A胜) = 1 / (1 + 10^((ELO_B - ELO_A)/400))</div>
+                </div>
+              )}
+            </Card>
+          </Col>
+
+          {/* 赔率数据详情 */}
+          <Col xs={24} md={12}>
+            <Card 
+              size="small" 
+              title={<>{factorIcons.odds} 赔率数据</>}
+              extra={<Button type="link" size="small" onClick={() => toggleDetail('odds')}>{expandedDetails.includes('odds') ? '收起' : '展开'}</Button>}
+            >
+              <Row gutter={8}>
+                <Col span={8}>
+                  <Statistic title="主胜概率" value={((analysis.odds.prob_home || 0) * 100).toFixed(1)} suffix="%" />
+                </Col>
+                <Col span={8}>
+                  <Statistic title="平局概率" value={((analysis.odds.prob_draw || 0) * 100).toFixed(1)} suffix="%" />
+                </Col>
+                <Col span={8}>
+                  <Statistic title="客胜概率" value={((analysis.odds.prob_away || 0) * 100).toFixed(1)} suffix="%" />
+                </Col>
+              </Row>
+              <div style={{ marginTop: 12, padding: 8, background: '#f5f5f5', borderRadius: 4, fontSize: 11 }}>
+                <div style={{ fontWeight: 'bold', marginBottom: 4 }}>赔率转概率分析:</div>
+                <div>主胜: {((analysis.odds.prob_home || 0) * 100).toFixed(1)}%</div>
+                <div>平局: {((analysis.odds.prob_draw || 0) * 100).toFixed(1)}%</div>
+                <div>客胜: {((analysis.odds.prob_away || 0) * 100).toFixed(1)}%</div>
+              </div>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>权重: {(analysis.weights.odds * 100).toFixed(0)}%</div>
+              {expandedDetails.includes('odds') && (
+                <div style={{ marginTop: 12, padding: 8, background: '#e6f7ff', borderRadius: 4, fontSize: 11 }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: 4 }}>赔率计算说明:</div>
+                  <div>• 赔率反映市场对比赛结果的预期</div>
+                  <div>• 公式: 隐含概率 = 1/赔率</div>
+                  <div>• 庄家抽水使概率之和 &gt; 100%</div>
+                </div>
+              )}
+            </Card>
+          </Col>
+
+          {/* 近况状态详情 */}
+          <Col xs={24} md={12}>
+            <Card 
+              size="small" 
+              title={<>{factorIcons.form} 近况状态 (最近5场)</>}
+              extra={<Button type="link" size="small" onClick={() => toggleDetail('form')}>{expandedDetails.includes('form') ? '收起' : '展开'}</Button>}
+            >
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Statistic 
+                    title={homeTeam} 
+                    value={((analysis.form.prob_home || 0) * 100).toFixed(0)} 
+                    suffix="%" 
+                    valueStyle={{ color: '#52c41a', fontSize: 16 }}
+                  />
+                </Col>
+                <Col span={12}>
+                  <Statistic 
+                    title={awayTeam} 
+                    value={((analysis.form.prob_away || 0) * 100).toFixed(0)} 
+                    suffix="%" 
+                    valueStyle={{ color: '#52c41a', fontSize: 16 }}
+                  />
+                </Col>
+              </Row>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>权重: {((analysis.weights.form || 0) * 100).toFixed(0)}%</div>
+              {expandedDetails.includes('form') && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ marginBottom: 8 }}>
+                    <Tag color="blue">{homeTeam} 近5场</Tag>
+                    <div style={{ fontSize: 11, marginTop: 4 }}>
+                      {(analysis.form.home_records as Array<{date: string; score: string; result: string}>).map((r, i) => (
+                        <Tag key={i} color={r.result === 'home' ? 'green' : r.result === 'draw' ? 'orange' : 'red'} style={{ marginRight: 4, marginBottom: 2 }}>
+                          {r.date} {r.score} {r.result === 'home' ? '胜' : r.result === 'draw' ? '平' : '负'}
+                        </Tag>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <Tag color="red">{awayTeam} 近5场</Tag>
+                    <div style={{ fontSize: 11, marginTop: 4 }}>
+                      {(analysis.form.away_records as Array<{date: string; score: string; result: string}>).map((r, i) => (
+                        <Tag key={i} color={r.result === 'away' ? 'green' : r.result === 'draw' ? 'orange' : 'red'} style={{ marginRight: 4, marginBottom: 2 }}>
+                          {r.date} {r.score} {r.result === 'away' ? '胜' : r.result === 'draw' ? '平' : '负'}
+                        </Tag>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Card>
+          </Col>
+
+          {/* 历史交锋详情 */}
+          <Col xs={24} md={12}>
+            <Card 
+              size="small" 
+              title={<>{factorIcons.h2h} 历史交锋 (最近5场)</>}
+              extra={<Button type="link" size="small" onClick={() => toggleDetail('h2h')}>{expandedDetails.includes('h2h') ? '收起' : '展开'}</Button>}
+            >
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Statistic 
+                    title={homeTeam + "胜率"} 
+                    value={((analysis.h2h.prob_home || 0) * 100).toFixed(0)} 
+                    suffix="%" 
+                    valueStyle={{ color: '#722ed1', fontSize: 16 }}
+                  />
+                </Col>
+                <Col span={12}>
+                  <Statistic 
+                    title={awayTeam + "胜率"} 
+                    value={((analysis.h2h.prob_away || 0) * 100).toFixed(0)} 
+                    suffix="%" 
+                    valueStyle={{ color: '#722ed1', fontSize: 16 }}
+                  />
+                </Col>
+              </Row>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>权重: {((analysis.weights.h2h || 0) * 100).toFixed(0)}%</div>
+              {expandedDetails.includes('h2h') && (
+                <div style={{ marginTop: 12 }}>
+                  {(analysis.h2h.records as Array<{date: string; home: string; away: string; score: string; result: string}>).map((r, i) => (
+                    <div key={i} style={{ fontSize: 11, padding: 4, background: '#f5f5f5', marginBottom: 4, borderRadius: 2 }}>
+                      <span style={{ color: '#999' }}>{r.date}</span>
+                      <span style={{ marginLeft: 8, color: r.result === 'home' ? 'green' : r.result === 'draw' ? 'orange' : 'red' }}>
+                        {r.home} {r.score} {r.away}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </Col>
+
+          {/* 伤停影响详情 */}
+          <Col xs={24} md={12}>
+            <Card 
+              size="small" 
+              title={<>{factorIcons.injury} 伤停影响</>}
+              extra={<Button type="link" size="small" onClick={() => toggleDetail('injury')}>{expandedDetails.includes('injury') ? '收起' : '展开'}</Button>}
+            >
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Statistic 
+                    title={homeTeam + "伤停惩罚"} 
+                    value={((analysis.injury.home_penalty || 0) * 100).toFixed(1)} 
+                    suffix="%" 
+                    valueStyle={{ color: (analysis.injury.home_penalty || 0) > 0 ? '#ff4d4f' : '#52c41a' }}
+                  />
+                </Col>
+                <Col span={12}>
+                  <Statistic 
+                    title={awayTeam + "伤停惩罚"} 
+                    value={((analysis.injury.away_penalty || 0) * 100).toFixed(1)} 
+                    suffix="%" 
+                    valueStyle={{ color: (analysis.injury.away_penalty || 0) > 0 ? '#ff4d4f' : '#52c41a' }}
+                  />
+                </Col>
+              </Row>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>权重: {((analysis.weights.injury || 0) * 100).toFixed(0)}%</div>
+              {expandedDetails.includes('injury') && (
+                <div style={{ marginTop: 12, padding: 8, background: '#fff7e6', borderRadius: 4, fontSize: 11 }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: 4 }}>伤停惩罚说明:</div>
+                  <div>• 正值表示对主队不利</div>
+                  <div>• 负值表示对客队不利</div>
+                  <div>• 计算: 主力缺席数 × 位置权重 × 0.01</div>
+                </div>
+              )}
+            </Card>
+          </Col>
+
+          {/* 联赛特性详情 */}
+          <Col xs={24} md={12}>
+            <Card 
+              size="small" 
+              title={<>{factorIcons.league} 联赛特性</>}
+              extra={<Button type="link" size="small" onClick={() => toggleDetail('league')}>{expandedDetails.includes('league') ? '收起' : '展开'}</Button>}
+            >
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Statistic 
+                    title={homeTeam + "主场优势"} 
+                    value={analysis.league_baseline.home_advantage ? ((analysis.league_baseline.home_advantage || 0) * 100).toFixed(1) : '0'} 
+                    suffix="%" 
+                    valueStyle={{ color: '#1890ff' }}
+                  />
+                </Col>
+                <Col span={12}>
+                  <Statistic 
+                    title="联赛平局率基准" 
+                    value={analysis.league_baseline.draw ? ((analysis.league_baseline.draw || 0) * 100).toFixed(1) : '0'} 
+                    suffix="%" 
+                  />
+                </Col>
+              </Row>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>权重: {((analysis.weights.league || 0) * 100).toFixed(0)}%</div>
+              {expandedDetails.includes('league') && (
+                <div style={{ marginTop: 12, padding: 8, background: '#e6f7ff', borderRadius: 4, fontSize: 11 }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: 4 }}>联赛特性说明:</div>
+                  <div>• 主场优势: 主场作战的额外加成</div>
+                  <div>• 联赛平局率: 该联赛历史平局概率</div>
+                </div>
+              )}
+            </Card>
+          </Col>
+
+        </Row>
+      </Card>
 
       {/* 因子贡献可视化 */}
       <Card size="small" title="因子贡献可视化" style={{ marginBottom: 16 }}>
@@ -646,7 +886,7 @@ function PredictionAnalysisTab({ matchId, homeTeam, awayTeam }: { matchId: numbe
             { factor: '近况状态', home: analysis.form.prob_home, draw: analysis.form.prob_draw, away: analysis.form.prob_away, weight: analysis.weights.form },
             { factor: '历史交锋', home: analysis.h2h.prob_home, draw: analysis.h2h.prob_draw, away: analysis.h2h.prob_away, weight: analysis.weights.h2h },
             { factor: '伤停影响', home: 0.5 - analysis.injury.home_penalty, draw: 0.5, away: 0.5 - analysis.injury.away_penalty, weight: analysis.weights.injury },
-            { factor: '联赛特性', home: analysis.league_baseline.home, draw: analysis.league_baseline.draw, away: analysis.league_baseline.away, weight: analysis.weights.league },
+            { factor: '联赛特性', home: analysis.league_baseline.home || 0.5, draw: analysis.league_baseline.draw || 0.3, away: analysis.league_baseline.away || 0.3, weight: analysis.weights.league },
             { factor: '综合概率', home: analysis.final_prob.home, draw: analysis.final_prob.draw, away: analysis.final_prob.away, weight: 1 },
           ]}
           rowKey="factor"
@@ -683,9 +923,9 @@ function PredictionAnalysisTab({ matchId, homeTeam, awayTeam }: { matchId: numbe
             message={
               <Space>
                 <span>发现 {analysis.discovery.direction} 方向存在价值投注机会</span>
-                <Tag color="purple">概率: {(analysis.discovery.prob * 100).toFixed(1)}%</Tag>
-                <Tag color="cyan">赔率: {analysis.discovery.odds.toFixed(2)}</Tag>
-                <Tag color="green">偏差: {(analysis.discovery.deviation * 100).toFixed(1)}%</Tag>
+                <Tag color="purple">概率: {((analysis.discovery.prob || 0) * 100).toFixed(1)}%</Tag>
+                <Tag color="cyan">赔率: {(analysis.discovery.odds || 0).toFixed(2)}</Tag>
+                <Tag color="green">偏差: {((analysis.discovery.deviation || 0) * 100).toFixed(1)}%</Tag>
               </Space>
             }
           />

@@ -10,7 +10,7 @@ from sqlalchemy import case
 from app.database import get_db
 from app.models.team import Match, MatchStatus
 from app.models.prediction import Prediction, PredictionAccuracy
-from app.models.odds import Odds, MatchFeature, HeadToHead, RecentForm, PredictionAnalysis
+from app.models.odds import Odds, MatchFeature, HeadToHead, RecentForm
 from app.services.prediction_engine import PredictionEngine, MODEL_VERSION
 from app.services.kleague.kleague_predictor import KLeaguePredictor
 from app.services.kleague.league_params import get_league_params
@@ -21,34 +21,57 @@ router = APIRouter(prefix="/predictions", tags=["预测分析"])
 # engine = PredictionEngine()
 
 
-def calculate_discovery(home_win_prob, draw_prob, away_win_prob, odds):
-    """计算价值发现：模型概率与赔率隐含概率的偏差
-    偏差 = 模型概率 - 赔率隐含概率(1/赔率)
-    偏差 > 5% 标记为'发现'（价值投注机会）
+def calculate_discovery(home_prob: float, draw_prob: float, away_prob: float, odds) -> dict:
+    """
+    计算价值发现信息
     """
     if not odds:
+        return None
+    
+    try:
+        # 获取赔率
+        home_odds = odds.home_win if hasattr(odds, 'home_win') else getattr(odds, 'home_win_odds', None)
+        draw_odds = odds.draw if hasattr(odds, 'draw') else getattr(odds, 'draw_odds', None)
+        away_odds = odds.away_win if hasattr(odds, 'away_win') else getattr(odds, 'away_win_odds', None)
+        
+        if not all([home_odds, draw_odds, away_odds]):
+            return None
+        
+        # 计算隐含概率
+        home_implied = 1 / home_odds if home_odds > 0 else 0
+        draw_implied = 1 / draw_odds if draw_odds > 0 else 0
+        away_implied = 1 / away_odds if away_odds > 0 else 0
+        
+        # 计算偏差
+        home_deviation = home_prob - home_implied
+        draw_deviation = draw_prob - draw_implied
+        away_deviation = away_prob - away_implied
+        
+        # 判断是否有价值
+        discovery_threshold = 0.05  # 5%阈值
+        has_value = any([
+            abs(home_deviation) > discovery_threshold,
+            abs(draw_deviation) > discovery_threshold,
+            abs(away_deviation) > discovery_threshold
+        ])
+        
         return {
-            "is_discovery": False,
-            "discovery_direction": None,
-            "discovery_ev": None,
+            'home_prob': home_prob,
+            'draw_prob': draw_prob,
+            'away_prob': away_prob,
+            'home_odds': home_odds,
+            'draw_odds': draw_odds,
+            'away_odds': away_odds,
+            'home_implied': home_implied,
+            'draw_implied': draw_implied,
+            'away_implied': away_implied,
+            'home_deviation': home_deviation,
+            'draw_deviation': draw_deviation,
+            'away_deviation': away_deviation,
+            'has_value': has_value
         }
-    
-    # 计算三个方向的偏差：模型概率 - 赔率隐含概率
-    dev_home = (home_win_prob - 1.0 / odds.home_win) if odds.home_win else 0
-    dev_away = (away_win_prob - 1.0 / odds.away_win) if odds.away_win else 0
-    dev_draw = (draw_prob - 1.0 / odds.draw) if odds.draw else 0
-    
-    # 找出偏差最大的方向（发现方向）
-    devs = {"home_win": dev_home, "away_win": dev_away, "draw": dev_draw}
-    discovery_direction = max(devs, key=devs.get)
-    discovery_dev = devs[discovery_direction]
-    is_discovery = discovery_dev > 0.05  # 偏差 > 5% 标记为发现
-    
-    return {
-        "is_discovery": is_discovery,
-        "discovery_direction": discovery_direction if is_discovery else None,
-        "discovery_ev": discovery_dev if is_discovery else None,  # 实际存储的是偏差值
-    }
+    except Exception:
+        return None
 
 
 def _save_prediction_analysis(db, match, result):
@@ -60,8 +83,8 @@ def _save_prediction_analysis(db, match, result):
     
     try:
         # 检查是否已有记录
-        existing = db.query(PredictionAnalysis).filter(
-            PredictionAnalysis.match_id == match.id
+        existing = db.query(Prediction).filter(
+            Prediction.match_id == match.id
         ).first()
         
         # 获取因子数据
@@ -130,21 +153,13 @@ def _save_prediction_analysis(db, match, result):
             existing.recommendation = result.recommendation
             existing.recommendation_level = rec_level
             existing.predicted_score = f"{int(result.predicted_home_score or 0)}:{int(result.predicted_away_score or 0)}"
-            existing.predicted_home_goals = result.predicted_home_score
-            existing.predicted_away_goals = result.predicted_away_score
+            existing.predicted_home_score = result.predicted_home_score
+            existing.predicted_away_score = result.predicted_away_score
             existing.over_2_5_prob = result.over_2_5_prob
             existing.analysis_updated_at = datetime.now()
-            
-            # 价值发现
-            if hasattr(result, 'value_bet') and result.value_bet:
-                existing.is_discovery = 1
-                existing.discovery_direction = result.value_bet.get('direction')
-                existing.discovery_deviation = result.value_bet.get('deviation')
-                existing.discovery_odds = result.value_bet.get('odds')
-                existing.discovery_prob = result.value_bet.get('prob')
         else:
             # 新建
-            analysis = PredictionAnalysis(
+            analysis = Prediction(
                 match_id=match.id,
                 model_version=getattr(result, 'league_params', MODEL_VERSION) or MODEL_VERSION,
                 league_code=getattr(result, 'league_params', ''),
@@ -152,16 +167,11 @@ def _save_prediction_analysis(db, match, result):
                 away_team=match.away_team.name if match.away_team else "",
                 
                 # ELO
-                elo_home=match.home_team.elo_rating if match.home_team else 1500,
-                elo_away=match.away_team.elo_rating if match.away_team else 1500,
                 elo_prob_home=elo_prob.get('home', 0),
                 elo_prob_draw=elo_prob.get('draw', 0),
                 elo_prob_away=elo_prob.get('away', 0),
                 
-                # 赔率
-                odds_home=odds.home_win if odds else None,
-                odds_draw=odds.draw if odds else None,
-                odds_away=odds.away_win if odds else None,
+                # 赔率概率
                 odds_prob_home=1/odds.home_win if odds and odds.home_win else 0,
                 odds_prob_draw=1/odds.draw if odds and odds.draw else 0,
                 odds_prob_away=1/odds.away_win if odds and odds.away_win else 0,
@@ -208,8 +218,8 @@ def _save_prediction_analysis(db, match, result):
                 
                 # 比分
                 predicted_score=f"{int(result.predicted_home_score or 0)}:{int(result.predicted_away_score or 0)}",
-                predicted_home_goals=result.predicted_home_score,
-                predicted_away_goals=result.predicted_away_score,
+                predicted_home_score=result.predicted_home_score,
+                predicted_away_score=result.predicted_away_score,
                 over_2_5_prob=result.over_2_5_prob,
                 
                 # 赛果
@@ -489,39 +499,6 @@ def predict_all_matches(db: Session = Depends(get_db)):
                     "handicap": odds.handicap,
                 }
             
-            # 计算EV发现
-            home_prob = existing.home_win_prob or 0
-            draw_prob = existing.draw_prob or 0
-            away_prob = existing.away_win_prob or 0
-            discovery_info = calculate_discovery(home_prob, draw_prob, away_prob, odds)
-            
-            # 如果数据库中discovery字段为空，将实时计算结果回写保存
-            if existing.is_discovery is None and discovery_info['is_discovery']:
-                existing.is_discovery = discovery_info['is_discovery']
-                existing.discovery_direction = discovery_info['discovery_direction']
-                existing.discovery_ev = discovery_info['discovery_ev']
-                # 如果比赛已有结果，同时计算discovery_correct
-                if match.status == MatchStatus.FINISHED and match.home_score is not None:
-                    if match.home_score > match.away_score:
-                        actual = 'home_win'
-                    elif match.home_score < match.away_score:
-                        actual = 'away_win'
-                    else:
-                        actual = 'draw'
-                    existing.discovery_correct = (discovery_info['discovery_direction'] == actual)
-                db.commit()
-            elif existing.is_discovery is None and not discovery_info['is_discovery']:
-                # 没有发现也标记为False（区分"未计算"和"无发现"）
-                existing.is_discovery = False
-                db.commit()
-            
-            # 生成value_bet描述
-            value_bet = None
-            if discovery_info['is_discovery']:
-                direction_map = {"home_win": "主胜", "draw": "平局", "away_win": "客胜"}
-                dir_text = direction_map.get(discovery_info['discovery_direction'], '')
-                value_bet = f"{dir_text} 偏差=+{discovery_info['discovery_ev']*100:.1f}%"
-            
             results.append({
                 "match_id": match.id,
                 "league": match.league,
@@ -540,7 +517,7 @@ def predict_all_matches(db: Session = Depends(get_db)):
                 "ev": existing.ev or 0,
                 "ev_pass": existing.ev_pass or False,
                 "recommendation": existing.recommendation or "",
-                "value_bet": value_bet,
+                "value_bet": getattr(existing, 'value_bet', None),
                 "cold_surprise": getattr(existing, 'cold_surprise', None),
                 "trap_alert": getattr(existing, 'trap_alert', None),
                 "odds": odds_info,
@@ -663,10 +640,6 @@ def predict_all_matches(db: Session = Depends(get_db)):
                     confidence=result.confidence,
                     recommendation=result.recommendation,
                     predicted_direction=predicted_direction,
-                    # 价值发现
-                    is_discovery=discovery_info['is_discovery'],
-                    discovery_direction=discovery_info['discovery_direction'],
-                    discovery_ev=discovery_info['discovery_ev'],
                     # EV加权
                     ev=getattr(result, 'ev', 0) or 0,
                     ev_pass=getattr(result, 'ev_pass', False) or False,
@@ -835,9 +808,6 @@ def predict_all_complete(db: Session = Depends(get_db)):
                     confidence=kleague_result['confidence_score'] / 100,
                     recommendation=kleague_result['final_recommendation']['summary'],
                     predicted_direction=predicted_direction,
-                    is_discovery=discovery_info['is_discovery'],
-                    discovery_direction=discovery_info['discovery_direction'],
-                    discovery_ev=discovery_info['discovery_ev'],
                     ev=kleague_result.get('ev', 0) or 0,
                     ev_pass=kleague_result.get('ev_pass', False) or False,
                 )
@@ -880,9 +850,6 @@ def predict_all_complete(db: Session = Depends(get_db)):
                         confidence=result.confidence,
                         recommendation=result.recommendation,
                         predicted_direction=predicted_direction,
-                        is_discovery=discovery_info['is_discovery'],
-                        discovery_direction=discovery_info['discovery_direction'],
-                        discovery_ev=discovery_info['discovery_ev'],
                         ev=getattr(result, 'ev', 0) or 0,
                         ev_pass=getattr(result, 'ev_pass', False) or False,
                     )
@@ -1011,14 +978,17 @@ def get_accuracy_by_recommendation(db: Session = Depends(get_db)):
             "hit_rate": hit_rate,
         }
     
-    # 计算发现命中率（与命中率统计页面一致）
-    discovery_preds = db.query(Prediction).filter(
-        Prediction.is_discovery == True,
-        Prediction.discovery_correct.isnot(None)
-    ).all()
-    discovery_total = len(discovery_preds)
-    discovery_correct = sum(1 for p in discovery_preds if p.discovery_correct)
-    discovery_hit_rate = round(discovery_correct / discovery_total * 100, 2) if discovery_total > 0 else 0
+    # 计算发现命中率（与命中率统计页面一致）- 暂未实现
+    # discovery_preds = db.query(Prediction).filter(
+    #     Prediction.is_discovery == True,
+    #     Prediction.discovery_correct.isnot(None)
+    # ).all()
+    # discovery_total = len(discovery_preds)
+    # discovery_correct = sum(1 for p in discovery_preds if p.discovery_correct)
+    # discovery_hit_rate = round(discovery_correct / discovery_total * 100, 2) if discovery_total > 0 else 0
+    discovery_total = 0
+    discovery_correct = 0
+    discovery_hit_rate = 0.0
     result["discovery"] = {
         "name": "发现命中率",
         "total": discovery_total,
@@ -1223,9 +1193,10 @@ def get_recent_predictions_with_results(
         
         # 直接使用数据库中已计算好的值
         is_correct = p.is_correct
-        is_discovery = p.is_discovery or False
-        discovery_direction = p.discovery_direction
-        discovery_correct = p.discovery_correct
+        # 注意: is_discovery, discovery_direction, discovery_correct 字段暂未实现
+        is_discovery = False
+        discovery_direction = None
+        discovery_correct = None
         
         # 如果is_correct为None但比赛已有比分，实时计算并回写
         if is_correct is None and match.home_score is not None:
@@ -1235,22 +1206,21 @@ def get_recent_predictions_with_results(
             p.is_correct = is_correct
             db.commit()
         
-        # 如果数据库中discovery字段为空（未计算过），则实时计算并回写
-        if p.is_discovery is None and odds_record:
-            disc = calculate_discovery(home_prob, draw_prob, away_prob, odds_record)
-            is_discovery = disc['is_discovery']
-            discovery_direction = disc['discovery_direction']
-            # 比赛已有结果，计算discovery_correct
-            if is_discovery and discovery_direction:
-                discovery_correct = (discovery_direction == actual_result)
-            else:
-                discovery_correct = None
-            # 回写数据库
-            p.is_discovery = is_discovery
-            p.discovery_direction = discovery_direction
-            p.discovery_ev = disc['discovery_ev']
-            p.discovery_correct = discovery_correct
-            db.commit()
+        # 如果数据库中需要计算discovery字段则在此处理（暂未实现）
+        # if p.is_discovery is None and odds_record:
+        #     disc = calculate_discovery(home_prob, draw_prob, away_prob, odds_record)
+        #     is_discovery = disc['is_discovery']
+        #     discovery_direction = disc['discovery_direction']
+        #     discovery_ev = disc['discovery_ev']
+        #     if is_discovery and discovery_direction:
+        #         discovery_correct = (discovery_direction == actual_result)
+        #     else:
+        #         discovery_correct = None
+        #     p.is_discovery = is_discovery
+        #     p.discovery_direction = discovery_direction
+        #     p.discovery_ev = discovery_ev
+        #     p.discovery_correct = discovery_correct
+        #     db.commit()
         
         # 获取推荐方向对应的EV
         rec = p.recommendation or ""
@@ -1263,28 +1233,29 @@ def get_recent_predictions_with_results(
         else:
             rec_key = "home_win"
         
-        # 获取发现方向的赔率和概率
+        # 获取发现方向的赔率和概率 - 暂未实现
         discovery_odds = None
         discovery_prob = None
-        discovery_ev_val = p.discovery_ev
-        if discovery_direction and odds_record:
-            if discovery_direction == 'home_win':
-                discovery_odds = odds_record.home_win
-                discovery_prob = home_prob
-            elif discovery_direction == 'away_win':
-                discovery_odds = odds_record.away_win
-                discovery_prob = away_prob
-            elif discovery_direction == 'draw':
-                discovery_odds = odds_record.draw
-                discovery_prob = draw_prob
-            # 如果discovery_ev为空，用偏差公式实时计算
-            if discovery_ev_val is None and odds_record:
-                if discovery_direction == 'home_win' and odds_record.home_win:
-                    discovery_ev_val = home_prob - 1.0 / odds_record.home_win
-                elif discovery_direction == 'away_win' and odds_record.away_win:
-                    discovery_ev_val = away_prob - 1.0 / odds_record.away_win
-                elif discovery_direction == 'draw' and odds_record.draw:
-                    discovery_ev_val = draw_prob - 1.0 / odds_record.draw
+        discovery_ev_val = 0.0
+        # 注意: discovery_direction, discovery_ev 功能暂未实现，以下代码被注释
+        # if discovery_direction and odds_record:
+        #     if discovery_direction == 'home_win':
+        #         discovery_odds = odds_record.home_win
+        #         discovery_prob = home_prob
+        #     elif discovery_direction == 'away_win':
+        #         discovery_odds = odds_record.away_win
+        #         discovery_prob = away_prob
+        #     elif discovery_direction == 'draw':
+        #         discovery_odds = odds_record.draw
+        #         discovery_prob = draw_prob
+        #     # 如果discovery_ev为空，用偏差公式实时计算
+        #     if discovery_ev_val is None and odds_record:
+        #         if discovery_direction == 'home_win' and odds_record.home_win:
+        #             discovery_ev_val = home_prob - 1.0 / odds_record.home_win
+        #         elif discovery_direction == 'away_win' and odds_record.away_win:
+        #             discovery_ev_val = away_prob - 1.0 / odds_record.away_win
+        #         elif discovery_direction == 'draw' and odds_record.draw:
+        #             discovery_ev_val = draw_prob - 1.0 / odds_record.draw
         
         results.append({
             "id": p.id,
@@ -1326,29 +1297,6 @@ def get_recent_predictions_with_results(
     return results
 
 
-@router.put("/{prediction_id}/discovery-correct")
-async def correct_discovery(
-    prediction_id: int,
-    correct: bool,
-    db: Session = Depends(get_db)
-):
-    """手动矫正发现命中状态"""
-    pred = db.query(Prediction).filter(Prediction.id == prediction_id).first()
-    if not pred:
-        raise HTTPException(status_code=404, detail="预测记录不存在")
-    
-    old_val = pred.discovery_correct
-    pred.discovery_correct = correct
-    db.commit()
-    
-    return {
-        "success": True,
-        "message": f"发现命中状态已矫正: {old_val} → {correct}",
-        "prediction_id": prediction_id,
-        "discovery_correct": correct,
-    }
-
-
 # ============================================================
 # 历史分析记录API
 # ============================================================
@@ -1361,8 +1309,8 @@ def get_prediction_analysis(
     """
     获取指定比赛的完整分析记录
     """
-    analysis = db.query(PredictionAnalysis).filter(
-        PredictionAnalysis.match_id == match_id
+    analysis = db.query(Prediction).filter(
+        Prediction.match_id == match_id
     ).first()
     
     if not analysis:
@@ -1383,22 +1331,22 @@ def get_analysis_history(
     获取历史分析记录列表
     支持按联赛筛选、按是否有赛果筛选、分页
     """
-    query = db.query(PredictionAnalysis)
+    query = db.query(Prediction)
     
     if league:
-        query = query.filter(PredictionAnalysis.league_code == league)
+        query = query.filter(Prediction.league_code == league)
     
     if has_result is not None:
         if has_result:
-            query = query.filter(PredictionAnalysis.actual_score_home != None)
+            query = query.filter(Prediction.actual_score_home != None)
         else:
-            query = query.filter(PredictionAnalysis.actual_score_home == None)
+            query = query.filter(Prediction.actual_score_home == None)
     
     total = query.count()
     offset = (page - 1) * size
     
     records = query.order_by(
-        PredictionAnalysis.created_at.desc()
+        Prediction.created_at.desc()
     ).offset(offset).limit(size).all()
     
     return {
@@ -1419,9 +1367,9 @@ def compare_analysis_versions(
     如果有多个版本的预测记录，返回对比数据
     """
     # 获取该比赛的所有分析记录
-    analyses = db.query(PredictionAnalysis).filter(
-        PredictionAnalysis.match_id == match_id
-    ).order_by(PredictionAnalysis.created_at.desc()).all()
+    analyses = db.query(Prediction).filter(
+        Prediction.match_id == match_id
+    ).order_by(Prediction.created_at.desc()).all()
     
     if not analyses:
         raise HTTPException(status_code=404, detail="没有找到分析记录")
@@ -1441,7 +1389,7 @@ def compare_analysis_versions(
     }
 
 
-def _format_analysis_response(analysis: PredictionAnalysis) -> dict:
+def _format_analysis_response(analysis: Prediction) -> dict:
     """
     格式化分析记录为API响应格式
     包含因子贡献度计算
@@ -1484,23 +1432,19 @@ def _format_analysis_response(analysis: PredictionAnalysis) -> dict:
         "home_team": analysis.home_team,
         "away_team": analysis.away_team,
         
-        # ELO因子
+        # ELO因子（注意：只有概率数据，无绝对评分）
         "elo": {
-            "home": analysis.elo_home,
-            "away": analysis.elo_away,
             "prob_home": analysis.elo_prob_home,
             "prob_draw": analysis.elo_prob_draw,
             "prob_away": analysis.elo_prob_away,
         },
         
-        # 赔率因子
+        # 赔率因子（注意：只有概率数据，无绝对赔率值）
         "odds": {
-            "home": analysis.odds_home,
-            "draw": analysis.odds_draw,
-            "away": analysis.odds_away,
             "prob_home": analysis.odds_prob_home,
             "prob_draw": analysis.odds_prob_draw,
             "prob_away": analysis.odds_prob_away,
+            "deviation": analysis.odds_prob_deviation,
         },
         
         # 近况因子
@@ -1580,8 +1524,8 @@ def _format_analysis_response(analysis: PredictionAnalysis) -> dict:
         # 比分预测
         "prediction": {
             "score": analysis.predicted_score,
-            "home_goals": analysis.predicted_home_goals,
-            "away_goals": analysis.predicted_away_goals,
+            "home_goals": analysis.predicted_home_score,
+            "away_goals": analysis.predicted_away_score,
             "over_2_5_prob": analysis.over_2_5_prob,
         },
         
@@ -1598,7 +1542,7 @@ def _format_analysis_response(analysis: PredictionAnalysis) -> dict:
     }
 
 
-def _calculate_factor_contributions(analysis: PredictionAnalysis) -> dict:
+def _calculate_factor_contributions(analysis: Prediction) -> dict:
     """
     计算各因子对最终概率的贡献度
     用于前端可视化展示
@@ -1735,4 +1679,33 @@ def get_prediction_rules(db: Session = Depends(get_db)):
         "success": True,
         "categories": categories,
         "total": len(rules),
+    }
+
+
+# ============================================================
+# 矫正API
+# ============================================================
+
+@router.put("/{prediction_id}/correct")
+async def correct_prediction(
+    prediction_id: int,
+    correct: bool,
+    db: Session = Depends(get_db)
+):
+    """
+    手动矫正预测命中状态
+    """
+    pred = db.query(Prediction).filter(Prediction.id == prediction_id).first()
+    if not pred:
+        raise HTTPException(status_code=404, detail="预测记录不存在")
+    
+    old_val = pred.is_correct
+    pred.is_correct = correct
+    db.commit()
+    
+    return {
+        "success": True,
+        "message": f"命中状态已矫正: {old_val} → {correct}",
+        "prediction_id": prediction_id,
+        "is_correct": correct,
     }

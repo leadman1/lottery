@@ -221,28 +221,26 @@ class ServerLauncher:
             try:
                 self.log("正在启动后端服务...")
                 
-                # 使用 shell=True 让进程独立运行
-                cmd = [python_exe, "-m", "uvicorn", "app.main:app", "--reload", "--port", "8000"]
-                cmd_str = subprocess.list2cmdline(cmd)
+                # 使用 cmd /c 包装命令，更可靠
+                cmd = ['cmd', '/c', f'chcp 65001 >nul && {python_exe} -m uvicorn app.main:app --host 0.0.0.0 --port 8000']
                 
                 self.backend_process = subprocess.Popen(
-                    cmd_str,
+                    cmd,
                     cwd=backend_dir,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    bufsize=0,
-                    shell=True,
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == 'win32' else 0,
-                    env={**os.environ, "PYTHONIOENCODING": "utf-8"}
+                    bufsize=1,
+                    shell=False  # 使用 shell=False 更可靠
                 )
                 self._launcher_processes.add(self.backend_process.pid)
+                
+                # 在后台线程中读取日志
+                threading.Thread(target=self.read_logs, args=(self.backend_process, "后端"), daemon=True).start()
                 
                 # 等待服务启动
                 for _ in range(60):
                     if self._check_port("127.0.0.1", 8000):
                         self.root.after(0, self._backend_started)
-                        # 在后台线程中读取日志
-                        threading.Thread(target=self.read_logs, args=(self.backend_process, "后端"), daemon=True).start()
                         return
                     time.sleep(0.5)
                     
@@ -301,19 +299,20 @@ class ServerLauncher:
             try:
                 self.log("正在启动前端服务...")
                 
-                # 使用cmd执行npm命令，设置编码
-                cmd = f'cmd /c "chcp 65001 >nul && cd /d {frontend_dir} && npm run dev"'
+                # 使用 cmd /c 包装命令
+                cmd = ['cmd', '/c', f'chcp 65001 >nul && cd /d {frontend_dir} && npm run dev']
                 
                 self.frontend_process = subprocess.Popen(
                     cmd,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    bufsize=0,
-                    shell=True,
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == 'win32' else 0,
-                    env={**os.environ, "NODE_ENV": "development"}
+                    bufsize=1,
+                    shell=False
                 )
                 self._launcher_processes.add(self.frontend_process.pid)
+                
+                # 在后台线程中读取日志
+                threading.Thread(target=self.read_logs, args=(self.frontend_process, "前端"), daemon=True).start()
                 
                 # 等待服务启动（尝试多个端口）
                 found_port = None
@@ -328,7 +327,6 @@ class ServerLauncher:
                     
                 if found_port:
                     self.root.after(0, lambda: self._frontend_started(found_port))
-                    threading.Thread(target=self.read_logs, args=(self.frontend_process, "前端"), daemon=True).start()
                 else:
                     self.root.after(0, lambda: self.log("前端启动超时"))
                     self.root.after(0, self._frontend_stopped)

@@ -1,0 +1,230 @@
+{
+  "match": {
+    "id": 222,
+    "league": "韩职",
+    "home_team": "仁川联",
+    "away_team": "金泉尚武",
+    "match_time": "2026-08-16T18:30:00"
+  },
+  "is_kleague": false,
+  "prediction": {
+    "home_win_prob": 0.3659,
+    "draw_prob": 0.3238,
+    "away_win_prob": 0.3103,
+    "predicted_home_score": 1.38,
+    "predicted_away_score": 1.0,
+    "over_2_5_prob": 0.4237,
+    "confidence": 0.3238,
+    "recommendation": "观望（置信度不足: 32%, 概率差4%）",
+    "value_bet": {
+      "has_value": false,
+      "best_direction": null,
+      "directions": {
+        "home": {
+          "model_prob": 0.3659,
+          "market_prob": 0.4117,
+          "implied_prob": 0.4651,
+          "odds": 2.15,
+          "deviation": -0.0992,
+          "vr": 1.1252,
+          "ev": -0.2133,
+          "is_overvalued": true,
+          "is_positive_ev": false,
+          "in_odds_range": true,
+          "is_value": false,
+          "value_level": "none",
+          "direction_cn": "主胜"
+        },
+        "draw": {
+          "model_prob": 0.3238,
+          "market_prob": 0.298,
+          "implied_prob": 0.3367,
+          "odds": 2.97,
+          "deviation": -0.0129,
+          "vr": 0.9206,
+          "ev": -0.0384,
+          "is_overvalued": false,
+          "is_positive_ev": false,
+          "in_odds_range": true,
+          "is_value": false,
+          "value_level": "none",
+          "direction_cn": "平局"
+        },
+        "away": {
+          "model_prob": 0.3103,
+          "market_prob": 0.2902,
+          "implied_prob": 0.3279,
+          "odds": 3.05,
+          "deviation": -0.0175,
+          "vr": 0.9352,
+          "ev": -0.0535,
+          "is_overvalued": false,
+          "is_positive_ev": false,
+          "in_odds_range": true,
+          "is_value": false,
+          "value_level": "none",
+          "direction_cn": "客胜"
+        }
+      }
+    },
+    "cold_surprise": "客胜冷门(主赔2.15,客概率31%)",
+    "trap_alert": "平局陷阱(赔率2.97,隐含34%)⚠️"
+  },
+  "factors": {
+    "elo": {
+      "home": 0.28168291763899894,
+      "draw": 0.3962024077581342,
+      "away": 0.3221146746028668
+    },
+    "market": {
+      "home": 0.4117219280503602,
+      "draw": 0.29804786037315634,
+      "away": 0.29023021157648343
+    },
+    "form": {
+      "home": 0.37370242214532867,
+      "draw": 0.29411764705882354,
+      "away": 0.33217993079584773
+    },
+    "h2h": {
+      "home": 0.4,
+      "draw": 0.3,
+      "away": 0.3
+    },
+    "injury": {
+      "home_penalty": 0,
+      "away_penalty": 0,
+      "home_count": 0,
+      "away_count": 0
+    },
+    "weights": {
+      "elo": 0.25,
+      "market": 0.4,
+      "poisson": 0.25,
+      "history": 0.15,
+      "total": 0.9
+    }
+  },
+  "three_source": {
+    "prob": {
+      "home": 0.3650390068513622,
+      "draw": 0.3242212865038911,
+      "away": 0.31073970664474665
+    },
+    "weights": {
+      "elo": 0.25,
+      "market": 0.4,
+      "poisson": 0.25
+    }
+  },
+  "adjustment_details": {
+    "h2h": {
+      "enabled": true,
+      "mult_home": 1.0028,
+      "mult_away": 0.9991,
+      "diff_home": 0.035
+    },
+    "injury": {
+      "enabled": true,
+      "home_factor": 1,
+      "away_factor": 1,
+      "home_count": 0,
+      "away_count": 0
+    }
+  },
+  "arbitration": {
+    "final_direction": "draw",
+    "final_prob": 0.3237647506238529,
+    "confidence": 0.3237647506238529,
+    "confidence_reason": "EV加权: 概率32%×EV-3.8%",
+    "prob_diff": 0.04213427920882484,
+    "ev": -0.03841869064715686,
+    "ev_pass": false,
+    "arbitration_path": [
+      {
+        "step": "ev_weighted",
+        "reason": "EV加权: 概率32%×EV-3.8%",
+        "direction": "draw",
+        "ev": -0.03841869064715686,
+        "cold_warning": null
+      }
+    ],
+    "cold_surprise": {
+      "cold_score": 0.0,
+      "cold_threshold": 5.0,
+      "strong_cold_threshold": 7.0,
+      "favorite": "home",
+      "cold_direction": "away",
+      "is_cold": false,
+      "is_strong_cold": false,
+      "factors": {
+        "S1_elo_diff": {
+          "score": 0,
+          "max": 2
+        },
+        "S2_injury": {
+          "score": 0,
+          "max": 2,
+          "fav_count": 0
+        },
+        "S3_surface": {
+          "score": 0,
+          "max": 1.5
+        },
+        "S4_odds_divergence": {
+          "score": 0,
+          "max": 1.5
+        },
+        "S5_h2h": {
+          "score": 0,
+          "max": 1
+        }
+      }
+    },
+    "multi_model": {
+      "directions": {
+        "M1_poisson": "home",
+        "M2_elo": "draw",
+        "M3_market": "home",
+        "M4_form": "home"
+      },
+      "consistency": 0.75,
+      "agreement_count": 3,
+      "total_models": 4,
+      "best_direction": "home",
+      "direction_distribution": {
+        "home": 3,
+        "draw": 1
+      },
+      "signal_level": "⭐⭐⭐",
+      "hit_rate_estimate": 0.59
+    },
+    "value_bet": null,
+    "direction_evs": {
+      "home": -0.21331708585974285,
+      "draw": -0.03841869064715686,
+      "away": -0.05347453039241856
+    }
+  },
+  "multi_model": {
+    "directions": {
+      "M1_poisson": "home",
+      "M2_elo": "draw",
+      "M3_market": "home",
+      "M4_form": "home"
+    },
+    "consistency": 0.75,
+    "agreement_count": 3,
+    "total_models": 4,
+    "best_direction": "home",
+    "direction_distribution": {
+      "home": 3,
+      "draw": 1
+    },
+    "signal_level": "⭐⭐⭐",
+    "hit_rate_estimate": 0.59
+  },
+  "league_params": "K1",
+  "poisson_available": false,
+  "model_version": "v3.0.0-three-source"
+}

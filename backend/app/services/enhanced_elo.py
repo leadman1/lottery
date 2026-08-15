@@ -3,10 +3,13 @@
 增强型Elo计算器
 ================
 支持赛季回归、升降级处理、联赛隔离等高级功能
+从 prediction_rules 表读取配置
 """
 
 from dataclasses import dataclass
 from typing import Tuple, Optional
+import sqlite3
+import os
 
 
 @dataclass
@@ -23,6 +26,11 @@ class EloConfig:
     REGRESSION_FACTOR: float = 0.90   # 赛季回归系数 (0.9 = 向锚点回归10%)
     # 公式: new_elo = ANCHOR × (1 - factor) + old_elo × factor
     
+    # 赛季过渡参数
+    DEMOTION_PENALTY: float = 0.95    # 降级惩罚系数
+    PROMOTION_REGRESSION: float = 0.50  # 升级回归系数
+    NEW_TEAM_REGRESSION: float = 0.80  # 新球队回归系数
+    
     # 排名调整加成
     CHAMPION_BONUS: float = 50.0     # 冠军加成
     TOP3_BONUS: float = 30.0          # 前3加成
@@ -30,11 +38,93 @@ class EloConfig:
     RELEGATION_PENALTY: float = -30.0 # 降级区惩罚
 
 
+def get_db_path() -> str:
+    """获取主数据库路径"""
+    # 从当前文件向上4层: services -> app -> backend -> 项目根
+    backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(backend_dir, 'football_prediction_v2.db')
+
+
+def load_elo_config_from_db() -> EloConfig:
+    """从数据库加载 ELO 配置"""
+    db_path = get_db_path()
+    
+    if not os.path.exists(db_path):
+        print(f"Warning: DB not found at {db_path}, using defaults")
+        return EloConfig()
+    
+    try:
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
+        
+        # 从 prediction_rules 表读取 ELO 配置
+        c.execute('''
+            SELECT rule_key, config_value 
+            FROM prediction_rules 
+            WHERE category LIKE 'ELO%' AND is_active = 1
+        ''')
+        
+        config_dict = {}
+        for row in c.fetchall():
+            key, value = row
+            try:
+                # 尝试解析为浮点数
+                config_dict[key] = float(value)
+            except (ValueError, TypeError):
+                pass
+        
+        conn.close()
+        
+        # 构建配置对象
+        config = EloConfig(
+            INITIAL_ELO=config_dict.get('initial_elo', 1500.0),
+            K_FACTOR=config_dict.get('k_factor', 32.0),
+            HOME_ADVANTAGE=config_dict.get('home_advantage', 50.0),
+            MIN_ELO=config_dict.get('min_elo', 1000.0),
+            MAX_ELO=config_dict.get('max_elo', 2000.0),
+            REGRESSION_ANCHOR=config_dict.get('regression_anchor', 1500.0),
+            REGRESSION_FACTOR=config_dict.get('regression_factor', 0.90),
+            DEMOTION_PENALTY=config_dict.get('demotion_penalty', 0.95),
+            PROMOTION_REGRESSION=config_dict.get('promotion_regression', 0.50),
+            NEW_TEAM_REGRESSION=config_dict.get('new_team_regression', 0.80),
+            CHAMPION_BONUS=config_dict.get('champion_bonus', 50.0),
+            TOP3_BONUS=config_dict.get('top3_bonus', 30.0),
+            TOP6_BONUS=config_dict.get('top6_bonus', 15.0),
+            RELEGATION_PENALTY=config_dict.get('relegation_penalty', -30.0),
+        )
+        
+        return config
+        
+    except Exception as e:
+        print(f"Error loading ELO config from DB: {e}")
+        return EloConfig()
+
+
+# 缓存的配置实例
+_elo_config_cache: Optional[EloConfig] = None
+
+
+def get_elo_config() -> EloConfig:
+    """获取 ELO 配置（带缓存）"""
+    global _elo_config_cache
+    if _elo_config_cache is None:
+        _elo_config_cache = load_elo_config_from_db()
+    return _elo_config_cache
+
+
+def reload_elo_config():
+    """重新加载 ELO 配置（清除缓存）"""
+    global _elo_config_cache
+    _elo_config_cache = load_elo_config_from_db()
+    return _elo_config_cache
+
+
 class EnhancedEloCalculator:
     """增强型Elo计算器"""
     
     def __init__(self, config: EloConfig = None):
-        self.config = config or EloConfig()
+        # 如果没有传入配置，从数据库加载
+        self.config = config or get_elo_config()
     
     def expected_score(self, rating_a: float, rating_b: float, is_home: bool = False) -> float:
         """
@@ -105,14 +195,13 @@ class EnhancedEloCalculator:
         regression_factor: float = None
     ) -> float:
         """
-        赛季回归：新Elo向固定锚点1500靠拢
+        赛季回归：新Elo向固定锚点靠拢
         
         公式: new_elo = ANCHOR × (1 - factor) + old_elo × factor
-        = 1500 × (1 - factor) + elo × factor
         
         参数:
             elo: 上赛季末Elo
-            regression_factor: 回归系数（默认0.9，即向1500回归10%）
+            regression_factor: 回归系数（默认使用配置中的值）
         
         返回:
             新赛季初始Elo
@@ -120,7 +209,7 @@ class EnhancedEloCalculator:
         if regression_factor is None:
             regression_factor = self.config.REGRESSION_FACTOR
         
-        # 向固定锚点1500回归，而非向漂移的联赛平均回归
+        # 向固定锚点回归
         anchor = self.config.REGRESSION_ANCHOR
         new_elo = anchor * (1 - regression_factor) + elo * regression_factor
         
@@ -182,7 +271,7 @@ class EnhancedEloCalculator:
         """
         elo = last_season_elo
         
-        # 1. 应用赛季回归（向固定锚点1500回归）
+        # 1. 应用赛季回归
         if use_regression:
             elo = self.apply_season_regression(elo)
         
@@ -232,4 +321,11 @@ def get_elo_calculator() -> EnhancedEloCalculator:
     global _default_calculator
     if _default_calculator is None:
         _default_calculator = EnhancedEloCalculator()
+    return _default_calculator
+
+
+def reload_elo_calculator():
+    """重新加载Elo计算器（清除缓存）"""
+    global _default_calculator
+    _default_calculator = EnhancedEloCalculator()
     return _default_calculator

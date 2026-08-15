@@ -27,6 +27,7 @@ from app.models.odds import (
     RecentForm, InjurySuspension, MatchAnalysis,
 )
 from app.services.dynamic_elo import DynamicEloCalculator
+from app.services.prediction_engine import PredictionEngine, MODEL_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -421,6 +422,10 @@ class JingcaiScraper:
 
             logger.info(f"全量采集完成 | {elapsed:.1f}s | {msg}")
 
+            # 自动为新采集的比赛生成预测记录
+            predict_stats = auto_predict_matches(db, target_date)
+            logger.info(f"自动预测: {predict_stats['predicted']}/{predict_stats['total']} 场")
+
             return {
                 "date": target_date.isoformat(),
                 "success": True,
@@ -430,6 +435,12 @@ class JingcaiScraper:
                 "odds_new": stats["odds_new"],
                 "odds_updated": stats["odds_updated"],
                 "detail_stats": detail_stats,
+                "auto_predict": {
+                    "total": predict_stats["total"],
+                    "predicted": predict_stats["predicted"],
+                    "skipped": predict_stats["skipped"],
+                    "errors": predict_stats["errors"],
+                },
                 "message": msg,
                 "elapsed_seconds": round(elapsed, 2),
             }
@@ -769,14 +780,8 @@ class JingcaiScraper:
         predicted_result = max(probs, key=probs.get)
         is_correct = (predicted_result == actual_result)
         
-        # 维度2：验证发现EV
-        discovery_correct = None
-        if prediction.is_discovery and prediction.discovery_direction:
-            discovery_correct = (prediction.discovery_direction == actual_result)
-
         # 更新预测记录
         prediction.is_correct = is_correct
-        prediction.discovery_correct = discovery_correct
         prediction.updated_at = datetime.now()
 
         return {
@@ -784,9 +789,6 @@ class JingcaiScraper:
             "predicted": predicted_result,
             "actual": actual_result,
             "is_correct": is_correct,
-            "is_discovery": prediction.is_discovery,
-            "discovery_direction": prediction.discovery_direction,
-            "discovery_correct": discovery_correct,
             "confidence": prediction.confidence,
         }
 
@@ -1112,3 +1114,86 @@ class JingcaiScraper:
             "message": msg,
             "elapsed_seconds": round(elapsed, 2),
         }
+
+
+def auto_predict_matches(db: Session, target_date: date = None) -> dict:
+    """
+    自动为采集的比赛生成预测记录
+    
+    Args:
+        db: 数据库会话
+        target_date: 目标日期，默认今天
+        
+    Returns:
+        dict: 预测生成统计
+    """
+    from app.models.prediction import Prediction
+    from app.models.odds import Odds
+    
+    if target_date is None:
+        target_date = date.today()
+    
+    stats = {"total": 0, "predicted": 0, "skipped": 0, "errors": 0}
+    
+    # 查询当天采集且未预测的比赛
+    matches = db.query(Match).filter(
+        Match.match_date == target_date.isoformat(),
+        Match.status != MatchStatus.FINISHED  # 排除已结束的比赛
+    ).all()
+    
+    stats["total"] = len(matches)
+    
+    for match in matches:
+        try:
+            # 检查是否已有预测记录
+            existing = db.query(Prediction).filter(
+                Prediction.match_id == match.id
+            ).first()
+            
+            if existing:
+                stats["skipped"] += 1
+                continue
+            
+            # 使用预测引擎生成预测
+            engine = PredictionEngine(league=match.league)
+            result = engine.predict(match.id, db, league=match.league)
+            
+            if not result:
+                stats["skipped"] += 1
+                continue
+            
+            # 计算预测方向
+            probs = {
+                'home_win': result.home_win_prob,
+                'draw': result.draw_prob,
+                'away_win': result.away_win_prob,
+            }
+            predicted_direction = max(probs, key=probs.get)
+            
+            # 保存预测记录
+            prediction = Prediction(
+                match_id=match.id,
+                model_version=MODEL_VERSION,
+                home_win_prob=result.home_win_prob,
+                draw_prob=result.draw_prob,
+                away_win_prob=result.away_win_prob,
+                predicted_home_score=result.predicted_home_score,
+                predicted_away_score=result.predicted_away_score,
+                over_2_5_prob=result.over_2_5_prob,
+                confidence=result.confidence,
+                recommendation=result.recommendation,
+                predicted_direction=predicted_direction,
+                ev=getattr(result, 'ev', 0) or 0,
+                ev_pass=getattr(result, 'ev_pass', False) or False,
+            )
+            db.add(prediction)
+            db.commit()
+            stats["predicted"] += 1
+            
+        except Exception as e:
+            logger.warning(f"自动预测比赛 {match.id} 失败: {e}")
+            stats["errors"] += 1
+            db.rollback()
+    
+    logger.info(f"自动预测完成: {stats['predicted']}/{stats['total']} 场生成预测, {stats['skipped']} 跳过, {stats['errors']} 错误")
+    return stats

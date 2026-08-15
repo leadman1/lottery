@@ -1,201 +1,182 @@
+# -*- coding: utf-8 -*-
 """
-K联赛Elo计算脚本
-从2009年开始，基础Elo为1500，按时间顺序处理每场比赛
+计算K联赛ELO评分
 """
-import os
+import sqlite3
 import sys
-from datetime import datetime
+sys.stdout.reconfigure(encoding='utf-8')
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+print('=' * 60)
+print('计算K联赛ELO评分')
+print('=' * 60)
 
-from app.database import SessionLocal
-from app.models.team_elo_v2 import TeamEloCurrent, TeamEloLog
-from app.models.league_data_models import LeagueMatch
+DB_PATH = 'football_prediction_v2.db'
+conn = sqlite3.connect(DB_PATH)
+c = conn.cursor()
 
-# Elo参数
-K_FACTOR = 32  # K值
-HOME_ADVANTAGE = 50  # 主场优势
-INITIAL_ELO = 1500  # 初始Elo
+# ELO参数
+K_FACTOR = 32
+HOME_ADVANTAGE = 50
 
-# K联赛球队中文名称映射
-TEAM_NAME_MAP = {
-    # 标准强队
-    "Ulsan Hyundai": "蔚山现代",
-    "Jeonbuk Hyundai": "全北现代",
-    "Pohang Steelers": "浦项制铁",
-    "FC Seoul": "FC首尔",
-    "Suwon Bluewings": "水原三星蓝翼",
-    "Seoul FC": "FC首尔",
-    
-    # 中游球队
-    "Daegu FC": "大邱FC",
-    "Incheon United": "仁川联",
-    "Gangwon FC": "江原FC",
-    "Seongnam Chunma": "城南FC",
-    "Suwon City": "水原城",
-    "Gimcheon Sangmu": "金泉尚武",
-    "Gwangju FC": "光州FC",
-    "Daejeon Citizen": "大田韩亚市民",
-    "Jeju Utd": "济州联",
-    
-    # 历史球队
-    "Gyeongnam": "庆南FC",
-    "Jeonnam Dragons": "全南天龙",
-    "Sangju Sangmu": "尚州尚武",
-    "Anyang": "安养FC",
-    "Bucheon": "富川FC1995",
-    "Busan Park": "釜山IPark",
-    "Daejon Citizen": "大田市民",
-    
-    # 名称变体
-    "Suwon": "水原三星蓝翼",
-    "Pohang": "浦项制铁",
-    "Ulsan": "蔚山现代",
-    "Jeonbuk": "全北现代",
-    "Daegu": "大邱FC",
-    "Incheon": "仁川联",
-    "Gangwon": "江原FC",
-    "Jeju": "济州联",
-}
+# 获取所有比赛（按日期排序）
+print('\n【1. 获取比赛数据】')
+c.execute("""
+    SELECT id, season, round_number, match_date, home_team, away_team,
+           home_score, away_score
+    FROM history_kleague 
+    ORDER BY season, match_date, round_number
+""")
+matches = c.fetchall()
+print(f'总比赛数: {len(matches)}')
 
-def get_chinese_name(english_name: str) -> str:
-    """获取中文名称"""
-    if not english_name:
-        return english_name
-    return TEAM_NAME_MAP.get(english_name, english_name)
+# 初始化球队ELO
+team_elo = {}
 
-def expected_score(rating_a: float, rating_b: float) -> float:
-    """计算期望得分"""
-    return 1.0 / (1.0 + 10 ** ((rating_b - rating_a) / 400))
+def get_elo(team_name, season):
+    """获取球队ELO，没有则返回1500"""
+    key = (team_name, season)
+    if key not in team_elo:
+        team_elo[key] = 1500
+    return team_elo[key]
 
-def calculate_actual_result(home_score: int, away_score: int) -> float:
-    """计算实际结果 (1=胜, 0.5=平, 0=负)"""
-    if home_score > away_score:
-        return 1.0
-    elif home_score < away_score:
-        return 0.0
+def update_elo(winner_elo, loser_elo, is_draw, home_elo):
+    """计算ELO变化"""
+    if is_draw:
+        expected_home = 1 / (1 + 10 ** ((loser_elo - home_elo) / 400))
+        expected_away = 1 / (1 + 10 ** ((home_elo - loser_elo) / 400))
+        actual_home = 0.5
+        actual_away = 0.5
     else:
-        return 0.5
-
-def calculate_elo_for_league(league_code: str):
-    """计算整个联赛的Elo"""
-    db = SessionLocal()
+        # 主队获胜
+        expected_home = 1 / (1 + 10 ** ((loser_elo - home_elo) / 400))
+        actual_home = 1
+        actual_away = 0
     
-    try:
-        print(f"开始计算 {league_code} 联赛Elo...")
-        
-        # 清空该联赛的Elo记录
-        print("清空旧的Elo记录...")
-        db.query(TeamEloLog).filter(TeamEloLog.league_code == league_code).delete()
-        db.query(TeamEloCurrent).filter(TeamEloCurrent.league_code == league_code).delete()
-        db.commit()
-        
-        # 获取所有比赛，按日期排序
-        matches = db.query(LeagueMatch).filter(
-            LeagueMatch.league_code == league_code,
-            LeagueMatch.status == 'finished',
-            LeagueMatch.home_score.isnot(None)
-        ).order_by(LeagueMatch.match_date, LeagueMatch.round_name).all()
-        
-        print(f"共 {len(matches)} 场比赛")
-        
-        # 存储当前Elo
-        elo_current = {}  # {team_name: elo}
-        
-        # 处理每场比赛
-        for i, match in enumerate(matches):
-            # 转换为中文名
-            home_team = get_chinese_name(match.home_team)
-            away_team = get_chinese_name(match.away_team)
-            
-            # 初始化球队Elo（如果不存在）
-            if home_team not in elo_current:
-                elo_current[home_team] = INITIAL_ELO
-            if away_team not in elo_current:
-                elo_current[away_team] = INITIAL_ELO
-            
-            # 获取比赛前的Elo
-            home_elo_before = elo_current[home_team]
-            away_elo_before = elo_current[away_team]
-            
-            # 计算期望得分（考虑主场优势）
-            home_expected = expected_score(home_elo_before + HOME_ADVANTAGE, away_elo_before)
-            away_expected = expected_score(away_elo_before, home_elo_before + HOME_ADVANTAGE)
-            
-            # 计算实际结果
-            actual_result = calculate_actual_result(match.home_score, match.away_score)
-            
-            # 计算Elo变化
-            home_elo_change = K_FACTOR * (actual_result - home_expected)
-            away_elo_change = K_FACTOR * ((1 - actual_result) - away_expected)
-            
-            # 更新Elo
-            elo_current[home_team] = home_elo_before + home_elo_change
-            elo_current[away_team] = away_elo_before + away_elo_change
-            
-            # 记录Elo变化日志
-            home_log = TeamEloLog(
-                league_code=league_code,
-                team_name=home_team,
-                opponent=away_team,
-                is_home=True,
-                match_date=match.match_date,
-                round_number=match.round_number,
-                elo_before=home_elo_before,
-                elo_after=elo_current[home_team],
-                elo_change=home_elo_change,
-                opponent_elo_before=away_elo_before,
-                actual_result=actual_result
-            )
-            away_log = TeamEloLog(
-                league_code=league_code,
-                team_name=away_team,
-                opponent=home_team,
-                is_home=False,
-                match_date=match.match_date,
-                round_number=match.round_number,
-                elo_before=away_elo_before,
-                elo_after=elo_current[away_team],
-                elo_change=away_elo_change,
-                opponent_elo_before=home_elo_before,
-                actual_result=1 - actual_result
-            )
-            db.add(home_log)
-            db.add(away_log)
-            
-            # 每100场比赛打印进度
-            if (i + 1) % 100 == 0:
-                print(f"  已处理 {i + 1}/{len(matches)} 场比赛")
-        
-        # 保存当前Elo
-        print("保存当前Elo...")
-        for team_name, elo in elo_current.items():
-            team_elo = TeamEloCurrent(
-                league_code=league_code,
-                team_name=team_name,
-                elo_rating=elo,
-                updated_at=datetime.now()
-            )
-            db.add(team_elo)
-        
-        db.commit()
-        
-        print(f"\nElo计算完成!")
-        print(f"共处理 {len(matches)} 场比赛")
-        print(f"共 {len(elo_current)} 支球队")
-        
-        # 显示部分Elo结果
-        print("\n当前Elo排名 (Top 10):")
-        sorted_elo = sorted(elo_current.items(), key=lambda x: x[1], reverse=True)
-        for i, (team, elo) in enumerate(sorted_elo[:10], 1):
-            print(f"  {i}. {team}: {elo:.1f}")
-        
-    except Exception as e:
-        print(f"计算失败: {e}")
-        db.rollback()
-        raise
-    finally:
-        db.close()
+    change_home = K_FACTOR * (actual_home - expected_home)
+    return change_home
 
-if __name__ == "__main__":
-    calculate_elo_for_league("K1")
+# 计算ELO
+print('\n【2. 计算ELO】')
+updated = 0
+
+for match in matches:
+    match_id, season, round_num, match_date, home_team, away_team, home_score, away_score = match
+    
+    if home_score is None or away_score is None:
+        continue
+    
+    # 获取当前ELO
+    home_elo_before = get_elo(home_team, season)
+    away_elo_before = get_elo(away_team, season)
+    
+    # 加入主场优势
+    home_elo_adjusted = home_elo_before + HOME_ADVANTAGE
+    
+    # 计算期望胜率
+    expected_home = 1 / (1 + 10 ** ((away_elo_before - home_elo_adjusted) / 400))
+    
+    # 计算实际结果
+    if home_score > away_score:
+        actual_home = 1
+        is_draw = False
+    elif home_score < away_score:
+        actual_home = 0
+        is_draw = False
+    else:
+        actual_home = 0.5
+        is_draw = True
+    
+    # 计算ELO变化
+    change = K_FACTOR * (actual_home - expected_home)
+    
+    # 更新ELO
+    home_elo_after = home_elo_before + change
+    away_elo_after = away_elo_before - change
+    
+    # 保存到数据库
+    c.execute("""
+        UPDATE history_kleague 
+        SET home_elo_before = ?, away_elo_before = ?,
+            home_elo_after = ?, away_elo_after = ?,
+            elo_change_home = ?, elo_change_away = ?
+        WHERE id = ?
+    """, (home_elo_before, away_elo_before, home_elo_after, away_elo_after, change, -change, match_id))
+    
+    # 更新内存中的ELO
+    team_elo[(home_team, season)] = home_elo_after
+    team_elo[(away_team, season)] = away_elo_after
+    
+    updated += 1
+
+conn.commit()
+print(f'更新了 {updated} 场比赛的ELO')
+
+# 3. 同步到team_elo_round表
+print('\n【3. 同步到team_elo_round表】')
+
+# 清空K联赛的ELO数据
+c.execute("DELETE FROM team_elo_round WHERE league_code='K1'")
+print('  已清空 team_elo_round 中K联赛数据')
+
+# 重新计算并插入
+c.execute("""
+    SELECT season, round_number, match_date, home_team, away_team, 
+           home_elo_after, away_elo_after
+    FROM history_kleague 
+    WHERE home_elo_after IS NOT NULL
+    ORDER BY season, match_date, round_number
+""")
+
+# 按赛季分组插入
+inserted = 0
+current_season = None
+current_round = 0
+
+for row in c.fetchall():
+    season, round_num, match_date, home_team, away_team, home_elo, away_elo = row
+    
+    # 主队ELO记录
+    c.execute("""
+        INSERT INTO team_elo_round (league_code, season, round_number, team_name, 
+                                    elo, match_date)
+        VALUES ('K1', ?, ?, ?, ?, ?)
+    """, (season, round_num, match_date, home_team, home_elo))
+    
+    # 客队ELO记录
+    c.execute("""
+        INSERT INTO team_elo_round (league_code, season, round_number, team_name,
+                                    elo, match_date)
+        VALUES ('K1', ?, ?, ?, ?, ?)
+    """, (season, round_num, match_date, away_team, away_elo))
+    
+    inserted += 1
+
+conn.commit()
+print(f'  插入 {inserted} 条ELO记录')
+
+# 4. 验证
+print('\n【4. 验证结果】')
+c.execute("SELECT COUNT(*) FROM history_kleague WHERE home_elo_after IS NOT NULL")
+print(f'  有ELO数据的比赛: {c.fetchone()[0]}')
+
+c.execute("SELECT COUNT(*) FROM team_elo_round WHERE league_code='K1'")
+print(f'  team_elo_round表K联赛记录: {c.fetchone()[0]}')
+
+# 显示示例
+print('\n【5. ELO示例】')
+c.execute("""
+    SELECT match_date, home_team, away_team, home_score, away_score,
+           ROUND(home_elo_before, 0), ROUND(away_elo_before, 0),
+           ROUND(elo_change_home, 1)
+    FROM history_kleague 
+    WHERE home_elo_after IS NOT NULL
+    ORDER BY match_date DESC
+    LIMIT 5
+""")
+print('最近5场比赛的ELO:')
+for row in c.fetchall():
+    print(f'  {row[0]} {row[1]} vs {row[2]}: {row[3]}-{row[4]}')
+    print(f'    ELO: {row[5]} → {row[5]+row[6]} (变化{row[6]})')
+
+conn.close()
+print('\nELO计算完成！')

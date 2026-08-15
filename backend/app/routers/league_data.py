@@ -15,30 +15,97 @@ from app.models.team_elo_v2 import TeamEloCurrent, TeamEloLog, TeamEloRound
 
 router = APIRouter(prefix="/league", tags=["联赛数据中心"])
 
+# 数据源映射: league_code -> 表名
+HISTORY_TABLE_MAP = {
+    'J1': 'history_j1',
+    'J2': 'history_j2',
+    'BUNDESLIGA2': 'history_g2',
+}
+
+
+def get_history_table_name(league_code: str) -> str:
+    """获取联赛对应的历史数据表名"""
+    return HISTORY_TABLE_MAP.get(league_code)
+
+
+def query_rounds_from_history(db: Session, league_code: str, season: str):
+    """从历史表查询轮次信息"""
+    table_name = get_history_table_name(league_code)
+    if not table_name:
+        return []
+    
+    query = text(f"""
+        SELECT round_number, round_name, COUNT(*) as match_count
+        FROM {table_name}
+        WHERE season = :season
+        GROUP BY round_number, round_name
+        ORDER BY round_number ASC
+    """)
+    result = db.execute(query, {"season": season})
+    return result.fetchall()
+
+
+def query_schedule_from_history(db: Session, league_code: str, season: str, round_num: int = None, limit: int = 200):
+    """从历史表查询赛程"""
+    table_name = get_history_table_name(league_code)
+    if not table_name:
+        return []
+    
+    sql = f"""
+        SELECT id, season, match_date, round_number, round_name,
+               home_team, away_team, home_score, away_score, status,
+               match_time
+        FROM {table_name}
+        WHERE season = :season
+    """
+    params = {"season": season}
+    
+    if round_num is not None:
+        sql += " AND round_number = :round_num"
+        params["round_num"] = round_num
+    
+    sql += " ORDER BY round_number ASC, match_date ASC LIMIT :limit"
+    params["limit"] = limit
+    
+    result = db.execute(text(sql), params)
+    return result.fetchall()
+
 
 # ==================== 联赛信息 ====================
 
 @router.get("/leagues")
 def get_all_leagues(db: Session = Depends(get_db)):
-    """获取所有支持的联赛列表"""
-    # 获取所有有数据的联赛
-    leagues = db.query(
-        LeagueSeason.league_code,
-        LeagueSeason.league_name,
-        func.max(LeagueSeason.is_current).label('is_current')
-    ).group_by(
-        LeagueSeason.league_code,
-        LeagueSeason.league_name
-    ).all()
+    """获取所有有数据的联赛列表"""
+    # 从 league_match 表获取有实际数据的联赛
+    leagues = db.execute(
+        text("""
+            SELECT DISTINCT lm.league_code,
+                   COALESCE(ls.league_name, lm.league_code) as league_name
+            FROM league_match lm
+            LEFT JOIN league_season ls ON ls.league_code = lm.league_code
+            ORDER BY lm.league_code
+        """)
+    ).fetchall()
+    
+    # 联赛名称映射
+    league_names = {
+        'K1': 'K联赛',
+        'BUNDESLIGA': '德甲',
+        'EPL': '英超',
+        'SERIEA': '意甲',
+        'LALIGA': '西甲',
+        'LIGUE1': '法甲',
+        'J1': 'J联赛',
+    }
     
     return {
         "code": 0,
         "data": {
             "leagues": [
                 {
-                    "league_code": l.league_code,
-                    "league_name": l.league_name,
-                    "is_current": bool(l.is_current)
+                    "league_code": l[0],
+                    "league_name": league_names.get(l[0], l[1] or l[0]),
+                    "is_current": True
                 }
                 for l in leagues
             ]
@@ -49,15 +116,22 @@ def get_all_leagues(db: Session = Depends(get_db)):
 @router.get("/{code}/seasons")
 def get_seasons(code: str, db: Session = Depends(get_db)):
     """获取指定联赛的所有赛季"""
-    seasons = db.query(LeagueSeason).filter(
-        LeagueSeason.league_code == code
-    ).order_by(desc(LeagueSeason.season)).all()
+    # 从 league_match 表获取赛季列表
+    seasons = db.execute(
+        text("""
+            SELECT DISTINCT season 
+            FROM league_match 
+            WHERE league_code = :code
+            ORDER BY season DESC
+        """),
+        {"code": code}
+    ).fetchall()
     
     return {
         "code": 0,
         "data": {
             "league_code": code,
-            "seasons": [s.to_dict() for s in seasons]
+            "seasons": [{"season": s[0]} for s in seasons]
         }
     }
 
@@ -95,14 +169,27 @@ def get_standings(
 ):
     """获取赛季积分榜，支持指定轮次，包含Elo数据"""
     
-    # 获取轮次信息
-    max_round = db.execute(
-        text("SELECT MAX(round_number) FROM team_season_stats WHERE league_code=:code AND season=:season"),
+    # 获取轮次信息（优先使用正常轮次，排除附加赛的3500+）
+    max_normal_round = db.execute(
+        text("""SELECT MAX(round_number) FROM team_season_stats 
+           WHERE league_code=:code AND season=:season AND round_number < 1000"""),
         {"code": code, "season": season}
     ).fetchone()[0]
     
-    # 如果没有指定轮次，使用最大轮次
-    target_round = round_num if round_num is not None else max_round
+    # 获取绝对最大轮次（包括附加赛）
+    max_round = db.execute(
+        text("""SELECT MAX(round_number) FROM team_season_stats 
+           WHERE league_code=:code AND season=:season"""),
+        {"code": code, "season": season}
+    ).fetchone()[0]
+    
+    # 确定目标轮次
+    if round_num is not None:
+        target_round = round_num
+    elif max_normal_round:
+        target_round = max_normal_round
+    else:
+        target_round = max_round  # 使用附加赛轮次作为备选
     
     if not target_round:
         return {
@@ -125,10 +212,23 @@ def get_standings(
             TeamSeasonStats.round_number == target_round
         )
     ).order_by(
-        TeamSeasonStats.position.asc(),
         TeamSeasonStats.points.desc(),
         TeamSeasonStats.goal_diff.desc()
     ).all()
+    
+    # 如果没有找到数据，尝试使用最大轮次
+    if not standings and target_round != max_round:
+        standings = db.query(TeamSeasonStats).filter(
+            and_(
+                TeamSeasonStats.league_code == code,
+                TeamSeasonStats.season == season,
+                TeamSeasonStats.round_number == max_round
+            )
+        ).order_by(
+            TeamSeasonStats.points.desc(),
+            TeamSeasonStats.goal_diff.desc()
+        ).all()
+        target_round = max_round
     
     # 获取Elo数据（该轮结束后）
     elo_data = {}
@@ -154,7 +254,7 @@ def get_standings(
         "data": {
             "league_code": code,
             "season": season,
-            "current_round": max_round,
+            "current_round": max_normal_round or max_round,
             "requested_round": round_num,
             "standings": result,
             "total": len(result)
@@ -175,23 +275,60 @@ def get_schedule(
     db: Session = Depends(get_db)
 ):
     """获取赛程赛果（可选包含Elo数据）"""
-    query = db.query(LeagueMatch).filter(
-        and_(
-            LeagueMatch.league_code == code,
-            LeagueMatch.season == season
+    
+    # 检查是否使用历史表
+    history_table = get_history_table_name(code)
+    
+    if history_table:
+        # 从历史表获取
+        raw_matches = query_schedule_from_history(db, code, season, round_num, limit)
+        
+        # 转换为字典格式
+        matches = []
+        for m in raw_matches:
+            matches.append(type('Match', (), {
+                'id': m.id,
+                'season': m.season,
+                'match_date': m.match_date,
+                'round_number': m.round_number,
+                'round_name': m.round_name,
+                'home_team': m.home_team,
+                'away_team': m.away_team,
+                'home_score': m.home_score,
+                'away_score': m.away_score,
+                'status': m.status,
+                'to_dict': lambda self: {
+                    'id': str(self.id),
+                    'season': self.season,
+                    'match_date': str(self.match_date)[:19],
+                    'round_number': self.round_number,
+                    'round_name': self.round_name,
+                    'home_team': self.home_team,
+                    'away_team': self.away_team,
+                    'home_score': self.home_score,
+                    'away_score': self.away_score,
+                    'status': self.status,
+                }
+            })())
+    else:
+        # 从league_match表获取
+        query = db.query(LeagueMatch).filter(
+            and_(
+                LeagueMatch.league_code == code,
+                LeagueMatch.season == season
+            )
         )
-    )
-    
-    if round_num is not None:
-        query = query.filter(LeagueMatch.round_number == round_num)
-    
-    if status:
-        query = query.filter(LeagueMatch.status == status)
-    
-    matches = query.order_by(
-        LeagueMatch.round_number.asc(),
-        LeagueMatch.match_date.asc()
-    ).limit(limit).all()
+        
+        if round_num is not None:
+            query = query.filter(LeagueMatch.round_number == round_num)
+        
+        if status:
+            query = query.filter(LeagueMatch.status == status)
+        
+        matches = query.order_by(
+            LeagueMatch.round_number.asc(),
+            LeagueMatch.match_date.asc()
+        ).limit(limit).all()
     
     # 如果需要包含Elo数据，从team_elo_round中获取
     elo_data = {}
@@ -253,33 +390,51 @@ def get_schedule(
 @router.get("/{code}/{season}/rounds")
 def get_rounds(code: str, season: str, db: Session = Depends(get_db)):
     """获取赛季所有轮次"""
-    rounds = db.query(
-        LeagueMatch.round_number,
-        LeagueMatch.round_name,
-        func.count(LeagueMatch.id).label('match_count')
-    ).filter(
-        and_(
-            LeagueMatch.league_code == code,
-            LeagueMatch.season == season
-        )
-    ).group_by(
-        LeagueMatch.round_number,
-        LeagueMatch.round_name
-    ).order_by(LeagueMatch.round_number.asc()).all()
+    
+    # 检查是否使用历史表
+    history_table = get_history_table_name(code)
+    if history_table:
+        # 从历史表获取
+        rounds = query_rounds_from_history(db, code, season)
+        rounds_data = [
+            {
+                "round_number": r.round_number,
+                "round_name": r.round_name or f"第{r.round_number}轮",
+                "match_count": r.match_count
+            }
+            for r in rounds
+        ]
+    else:
+        # 从league_match表获取
+        rounds = db.query(
+            LeagueMatch.round_number,
+            LeagueMatch.round_name,
+            func.count(LeagueMatch.id).label('match_count')
+        ).filter(
+            and_(
+                LeagueMatch.league_code == code,
+                LeagueMatch.season == season
+            )
+        ).group_by(
+            LeagueMatch.round_number,
+            LeagueMatch.round_name
+        ).order_by(LeagueMatch.round_number.asc()).all()
+        
+        rounds_data = [
+            {
+                "round_number": r.round_number,
+                "round_name": r.round_name or f"第{r.round_number}轮",
+                "match_count": r.match_count
+            }
+            for r in rounds
+        ]
     
     return {
         "code": 0,
         "data": {
             "league_code": code,
             "season": season,
-            "rounds": [
-                {
-                    "round_number": r.round_number,
-                    "round_name": r.round_name or f"第{r.round_number}轮",
-                    "match_count": r.match_count
-                }
-                for r in rounds
-            ]
+            "rounds": rounds_data
         }
     }
 
@@ -567,28 +722,74 @@ def get_team_detail(
 @router.get("/{code}/elo/ranking")
 def get_elo_ranking(
     code: str,
+    season: str = Query(None, description="赛季，不传则获取当前Elo"),
     limit: int = Query(20, ge=1, le=50),
     db: Session = Depends(get_db)
 ):
     """获取联赛Elo排行榜"""
-    teams = db.query(TeamEloCurrent).filter(
-        TeamEloCurrent.league_code == code
-    ).order_by(TeamEloCurrent.elo_rating.desc()).limit(limit).all()
     
+    # 如果没有指定赛季，使用该联赛的最新赛季
+    if not season:
+        latest_season = db.execute(
+            text("""
+                SELECT MAX(season) FROM league_match WHERE league_code=:code
+            """),
+            {"code": code}
+        ).fetchone()
+        if latest_season:
+            season = latest_season[0]
+    
+    if season:
+        # 获取每支球队最后一场比赛后的Elo
+        elo_data = db.execute(
+            text("""
+                SELECT team_name, elo, played, wins FROM (
+                    SELECT ter1.team_name, ter1.elo,
+                           COALESCE(tss.played, 0) as played,
+                           COALESCE(tss.wins, 0) as wins,
+                           ROW_NUMBER() OVER (PARTITION BY ter1.team_name ORDER BY ter1.match_date DESC) as rn
+                    FROM team_elo_round ter1
+                    LEFT JOIN team_season_stats tss ON tss.league_code=ter1.league_code 
+                        AND tss.season=ter1.season 
+                        AND tss.team_name=ter1.team_name
+                        AND tss.round_number = (
+                            SELECT MAX(round_number) FROM team_season_stats 
+                            WHERE league_code=ter1.league_code AND season=ter1.season
+                        )
+                    WHERE ter1.league_code=:code AND ter1.season=:season
+                )
+                WHERE rn = 1
+                ORDER BY elo DESC
+                LIMIT :limit
+            """),
+            {"code": code, "season": season, "limit": limit}
+        ).fetchall()
+        
+        return {
+            "code": 0,
+            "data": {
+                "league_code": code,
+                "season": season,
+                "rankings": [
+                    {
+                        "rank": i + 1,
+                        "team_name": row[0],
+                        "elo_rating": round(float(row[1]), 1),
+                        "match_count": int(row[2]) if row[2] else 0,
+                        "win_rate": round(row[3] / row[2] * 100, 1) if row[2] and row[2] > 0 else 0,
+                    }
+                    for i, row in enumerate(elo_data)
+                ]
+            }
+        }
+    
+    # 如果仍然没有数据，返回空
     return {
         "code": 0,
         "data": {
             "league_code": code,
-            "rankings": [
-                {
-                    "rank": i + 1,
-                    "team_name": t.team_name,
-                    "elo_rating": round(t.elo_rating, 1),
-                    "match_count": t.match_count,
-                    "win_rate": round(t.win_count / t.match_count * 100, 1) if t.match_count > 0 else 0
-                }
-                for i, t in enumerate(teams)
-            ]
+            "season": season,
+            "rankings": []
         }
     }
 

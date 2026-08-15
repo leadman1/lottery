@@ -51,6 +51,7 @@ interface PredictionItem {
     over_2_5_prob: number
     confidence: number
     recommendation: string
+    predicted_direction?: string  // 预测方向：home_win/draw/away_win
     ev?: number
     ev_pass?: boolean
     value_bet?: ValueBetResult | string | null
@@ -302,9 +303,67 @@ export default function Prediction() {
     },
     {
       title: '推荐',
-      dataIndex: 'recommendation',
-      width: 120,
-      render: (v: string) => <Tag color={recColor(v)}>{v}</Tag>,
+      key: 'recommendation',
+      width: 140,
+      render: (_: unknown, r: PredictionItem) => {
+        // 根据推荐文字判断方向
+        const rec = r.recommendation || ''
+        let direction = ''
+        let bgColor = '#f5f5f5'
+        let textColor = '#666'
+        
+        if (rec.includes('主胜')) {
+          direction = '主胜'
+          bgColor = '#fff1f0'
+          textColor = '#f5222d'
+        } else if (rec.includes('客胜')) {
+          direction = '客胜'
+          bgColor = '#e6f7ff'
+          textColor = '#1890ff'
+        } else if (rec.includes('平')) {
+          direction = '平'
+          bgColor = '#fff7e6'
+          textColor = '#fa8c16'
+        } else {
+          direction = '待定'
+          bgColor = '#f5f5f5'
+          textColor = '#999'
+        }
+        
+        // 根据置信度显示星级
+        const conf = r.confidence || 0
+        let stars = ''
+        if (conf >= 0.7) {
+          stars = '⭐⭐⭐⭐⭐'
+        } else if (conf >= 0.5) {
+          stars = '⭐⭐⭐⭐'
+        } else if (conf >= 0.3) {
+          stars = '⭐⭐⭐'
+        } else if (conf >= 0.1) {
+          stars = '⭐⭐'
+        } else {
+          stars = '⭐'
+        }
+        
+        return (
+          <Space direction="vertical" size={0} style={{ textAlign: 'left' }}>
+            <span style={{ 
+              backgroundColor: bgColor, 
+              color: textColor,
+              padding: '2px 8px',
+              borderRadius: 4,
+              fontSize: 12,
+              fontWeight: 'bold',
+              display: 'inline-block'
+            }}>
+              {stars} {direction}
+            </span>
+            <span style={{ fontSize: 10, color: '#999' }}>
+              {`${(r.home_win_prob * 100).toFixed(0)}%/${(r.draw_prob * 100).toFixed(0)}%/${(r.away_win_prob * 100).toFixed(0)}%`}
+            </span>
+          </Space>
+        )
+      },
     },
     {
       title: '六维分析',
@@ -430,7 +489,6 @@ export default function Prediction() {
         </h2>
         <Space>
           {modelVersion && <Tag>模型: {modelVersion}</Tag>}
-          <Button icon={<BarChartOutlined />} onClick={() => navigate('/history')}>历史规律</Button>
           <Button icon={<ReloadOutlined />} onClick={fetchPredictions} loading={loading}>刷新</Button>
           <Button type="primary" icon={<ThunderboltOutlined />} onClick={handlePredict} loading={predicting}>
             重新预测

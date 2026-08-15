@@ -510,10 +510,8 @@ def get_value_bet_statistics(db: Session = Depends(get_db)):
             else:
                 normal_selections.append(sel)
     
-    # 计算价值投注的统计
-    value_won = sum(1 for s in value_selections if slip.status == "won" for slip in [db.query(BetSlip).filter(BetSlip.id == s.slip_id).first()] if slip and slip.status == "won")
-    
-    # 简化：按投注单状态统计
+    # 计算价值投注的统计（简化实现）
+    # 获取有价值投注的投注单
     value_bet_slips = db.query(BetSlip).filter(
         BetSlip.status.in_(["placed", "won", "lost"]),
         BetSlip.value_bet_count > 0

@@ -91,8 +91,12 @@ export function getStandings(code: string, season: string, round?: number | null
 }
 
 // 获取Elo排行榜
-export function getEloRanking(code: string, limit = 20) {
-  return request.get<{ code: number; data: { rankings: EloRanking[] } }>(`/league/${code}/elo/ranking?limit=${limit}`);
+export function getEloRanking(code: string, season?: string, limit = 20) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (season) {
+    params.append('season', season);
+  }
+  return request.get<{ code: number; data: { rankings: EloRanking[] } }>(`/league/${code}/elo/ranking?${params}`);
 }
 
 // 获取球队Elo历史
@@ -147,4 +151,77 @@ export interface SeasonEloData {
 // 获取赛季轮次Elo数据
 export function getSeasonEloRounds(code: string, season: string) {
   return request.get<{ code: number; data: SeasonEloData }>(`/league/${code}/elo/season/${season}`);
+}
+
+// ========== 历史规律 ==========
+export interface HistoryPattern {
+  total_matches: number;
+  home_win_rate: number;
+  draw_rate: number;
+  away_win_rate: number;
+  avg_home_goals: number;
+  avg_away_goals: number;
+  seasons: string[];
+  teams: string[];
+}
+
+export interface HistoryMatch {
+  id: number;
+  season: string;
+  round: number;
+  match_date: string;
+  home_team: string;
+  away_team: string;
+  home_score: number;
+  away_score: number;
+  result: string;
+  half_score?: string;
+  home_elo_before: number;
+  away_elo_before: number;
+  elo_diff: number;
+  // 亚盘数据
+  ah_initial_handicap?: number;
+  ah_initial_home_odds?: number;
+  ah_initial_away_odds?: number;
+  ah_final_handicap?: number;
+  ah_final_home_odds?: number;
+  ah_final_away_odds?: number;
+  // 欧赔数据
+  euro_company?: string;
+  euro_initial_home?: number;
+  euro_initial_draw?: number;
+  euro_initial_away?: number;
+  euro_final_home?: number;
+  euro_final_draw?: number;
+  euro_final_away?: number;
+}
+
+export interface HistoryFilters {
+  seasons: string[];
+  teams: string[];
+}
+
+// 获取历史规律统计
+export function getHistoryStats(code: string, seasons?: string) {
+  const url = seasons ? `/history/stats?league=${code}&seasons=${seasons}` : `/history/stats?league=${code}`;
+  return request.get<{ code: number; data: any }>(url);
+}
+
+// 获取历史规律筛选条件
+export function getHistoryFilters(code: string) {
+  return request.get<{ code: number; data: HistoryFilters }>(`/history/filters?league=${code}`);
+}
+
+// 获取历史比赛列表
+export function getHistoryMatches(
+  code: string, 
+  page = 1, 
+  size = 50, 
+  seasons?: string,
+  homeTeam?: string
+) {
+  let url = `/history/matches?league=${code}&page=${page}&size=${size}`;
+  if (seasons) url += `&seasons=${seasons}`;
+  if (homeTeam) url += `&home_team=${encodeURIComponent(homeTeam)}`;
+  return request.get<{ code: number; data: { matches: HistoryMatch[]; total: number; page: number; size: number } }>(url);
 }

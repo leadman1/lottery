@@ -85,7 +85,8 @@ def get_ev_config(db: Session = None, force_reload: bool = False) -> dict:
         }
 
 from app.models.team import Team, Match
-from app.models.odds import Odds, MatchFeature, HeadToHead, RecentForm, InjurySuspension, PredictionAnalysis
+from app.models.odds import Odds, MatchFeature, HeadToHead, RecentForm, InjurySuspension
+from app.models.prediction import Prediction
 from app.services.prediction_league_params import get_predict_params, PredictionLeagueParams
 from app.services.independent_elo import IndependentEloCalculator
 import json
@@ -1213,8 +1214,8 @@ class PredictionEngine:
         """
         try:
             # 检查是否已有记录（更新或新建）
-            existing = db.query(PredictionAnalysis).filter(
-                PredictionAnalysis.match_id == match_id
+            existing = db.query(Prediction).filter(
+                Prediction.match_id == match_id
             ).first()
 
             # 获取交锋记录
@@ -1309,17 +1310,9 @@ class PredictionEngine:
                 existing.predicted_away_goals = away_goals
                 existing.over_2_5_prob = over_2_5
                 existing.analysis_updated_at = datetime.now()
-
-                # 价值发现
-                if value_bet and value_bet.get("is_value"):
-                    existing.is_discovery = 1
-                    existing.discovery_direction = value_bet.get("direction", "")
-                    existing.discovery_deviation = value_bet.get("deviation", 0)
-                    existing.discovery_odds = value_bet.get("odds", 0)
-                    existing.discovery_prob = value_bet.get("prob", 0)
             else:
                 # 新建记录
-                analysis = PredictionAnalysis(
+                analysis = Prediction(
                     match_id=match_id,
                     model_version=MODEL_VERSION,
                     league_code=self.params.league_code,
@@ -1395,13 +1388,6 @@ class PredictionEngine:
                     # 推荐
                     recommendation=recommendation,
                     recommendation_level=rec_level,
-
-                    # 价值发现
-                    is_discovery=1 if value_bet and value_bet.get("is_value") else 0,
-                    discovery_direction=value_bet.get("direction") if value_bet and value_bet.get("is_value") else None,
-                    discovery_deviation=value_bet.get("deviation") if value_bet and value_bet.get("is_value") else None,
-                    discovery_odds=value_bet.get("odds") if value_bet and value_bet.get("is_value") else None,
-                    discovery_prob=value_bet.get("prob") if value_bet and value_bet.get("is_value") else None,
 
                     # 比分
                     predicted_score=f"{round(home_goals)}:{round(away_goals)}",

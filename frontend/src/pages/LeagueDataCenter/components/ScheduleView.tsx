@@ -2,8 +2,64 @@
  * 赛程赛果组件（带每轮积分榜）
  */
 import React, { useState, useEffect } from 'react';
-import { Table, Card, Select, Tag, Empty, Space, Switch, Tooltip, Divider, Row, Col } from 'antd';
-import { CalendarOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import { Table, Card, Select, Tag, Empty, Space, Switch, Tooltip, Divider, Row, Col, Collapse, Alert, Button } from 'antd';
+import { CalendarOutlined, InfoCircleOutlined, EyeOutlined } from '@ant-design/icons';
+
+// ELO详细计算规则
+const ELO_RULES = [
+  { key: '1', label: '期望得分公式', content: 
+    <div style={{ fontFamily: 'monospace', background: '#f5f5f5', padding: 12, borderRadius: 4 }}>
+      <div style={{ marginBottom: 8 }}>期望得分 = 1 / (1 + 10<sup>((对手Elo - 我方Elo - 主场优势) / 400)</sup>)</div>
+      <div style={{ fontSize: 12, color: '#666' }}>
+        例如: 主队Elo=1550, 客队Elo=1450, 主场优势=50<br/>
+        期望 = 1 / (1 + 10<sup>((1450-1550-50)/400)</sup>) = 1 / (1 + 10<sup>-0.375</sup>) ≈ 0.70<br/>
+        即主队获胜概率约70%
+      </div>
+    </div>
+  },
+  { key: '2', label: 'Elo变化计算', content: 
+    <div style={{ fontFamily: 'monospace', background: '#f5f5f5', padding: 12, borderRadius: 4 }}>
+      <div style={{ marginBottom: 8 }}>Elo变化 = K因子 × (实际得分 - 期望得分)</div>
+      <div style={{ marginBottom: 8 }}>K因子 = 32 (学习率)</div>
+      <div style={{ fontSize: 12, color: '#666' }}>
+        例如: 主队获胜(实际=1.0, 期望=0.70)<br/>
+        变化 = 32 × (1.0 - 0.70) = +9.6<br/>
+        主队Elo: 1550 → 1560 (+9.6)<br/>
+        客队Elo: 1450 → 1440 (-9.6)
+      </div>
+    </div>
+  },
+  { key: '3', label: '主场优势', content: 
+    <div style={{ fontFamily: 'monospace', background: '#f5f5f5', padding: 12, borderRadius: 4 }}>
+      <div>主场优势 = +50 Elo</div>
+      <div style={{ fontSize: 12, color: '#666', marginTop: 8 }}>
+        相当于让主队在计算期望时多50 Elo优势
+      </div>
+    </div>
+  },
+  { key: '4', label: '赛季回归', content: 
+    <div style={{ fontFamily: 'monospace', background: '#f5f5f5', padding: 12, borderRadius: 4 }}>
+      <div style={{ marginBottom: 8 }}>新赛季Elo = 1500 × 0.1 + 上赛季末Elo × 0.9</div>
+      <div style={{ fontSize: 12, color: '#666' }}>
+        每个赛季结束后，Elo向1500回归10%<br/>
+        例如: 上赛季末Elo=1650<br/>
+        新赛季初Elo = 1500×0.1 + 1650×0.9 = 150 + 1485 = 1635
+      </div>
+    </div>
+  },
+  { key: '5', label: 'Elo等级划分', content: 
+    <div style={{ fontFamily: 'monospace', background: '#f5f5f5', padding: 12, borderRadius: 4 }}>
+      <div style={{ marginBottom: 4 }}><span style={{ color: '#f5222d' }}>■</span> ≥1600: 强队 (冠军级别)</div>
+      <div style={{ marginBottom: 4 }}><span style={{ color: '#52c41a' }}>■</span> 1500-1600: 中上 (欧战区)</div>
+      <div style={{ marginBottom: 4 }}><span style={{ color: '#faad14' }}>■</span> 1400-1500: 中游 (无欲无求)</div>
+      <div style={{ marginBottom: 4 }}><span style={{ color: '#1890ff' }}>■</span> &lt;1400: 弱队 (降级热门)</div>
+      <div style={{ fontSize: 12, color: '#666', marginTop: 8 }}>
+        基准值: 1500 (联赛平均水平)
+      </div>
+    </div>
+  },
+];
 
 interface Match {
   match_id: string;
@@ -40,6 +96,7 @@ interface Props {
 }
 
 const ScheduleView: React.FC<Props> = ({ leagueCode, season }) => {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [matches, setMatches] = useState<Match[]>([]);
   const [rounds, setRounds] = useState<{ round_number: number; round_name: string }[]>([]);
@@ -47,6 +104,7 @@ const ScheduleView: React.FC<Props> = ({ leagueCode, season }) => {
   const [showElo, setShowElo] = useState(false);
   const [standings, setStandings] = useState<StandingsRow[]>([]);
   const [loadingStandings, setLoadingStandings] = useState(false);
+  const [showEloRules, setShowEloRules] = useState(false);
 
   useEffect(() => {
     loadRounds();
@@ -217,6 +275,21 @@ const ScheduleView: React.FC<Props> = ({ leagueCode, season }) => {
         return <Tag color={s.color}>{s.text}</Tag>;
       },
     },
+    {
+      title: '操作',
+      key: 'action',
+      width: 80,
+      render: (_: any, record: Match) => (
+        <Button 
+          type="link" 
+          size="small" 
+          icon={<EyeOutlined />} 
+          onClick={() => navigate(`/match/${record.match_id}`)}
+        >
+          详情
+        </Button>
+      ),
+    },
   ];
 
   // 积分榜列
@@ -338,10 +411,31 @@ const ScheduleView: React.FC<Props> = ({ leagueCode, season }) => {
         <Space>
           <span>Elo展示:</span>
           <Switch checked={showElo} onChange={setShowElo} />
+          <Tooltip title="Elo计算规则">
+            <Tag 
+              color={showEloRules ? 'blue' : 'default'}
+              onClick={() => setShowEloRules(!showEloRules)}
+              style={{ cursor: 'pointer' }}
+            >
+              <InfoCircleOutlined /> 计算规则
+            </Tag>
+          </Tooltip>
         </Space>
       </Space>
 
-      {showElo && (
+      {showEloRules && (
+        <Collapse 
+          defaultActiveKey={['1', '2']}
+          style={{ marginBottom: 16 }}
+          items={ELO_RULES.map(rule => ({
+            key: rule.key,
+            label: rule.label,
+            children: rule.content,
+          }))}
+        />
+      )}
+
+      {showElo && !showEloRules && (
         <div style={{ marginBottom: 12, padding: '8px 12px', background: '#f5f5f5', borderRadius: 4, fontSize: 12 }}>
           <strong>Elo说明:</strong> 红色(&gt;=1600)=强队 | 绿色(1500-1600)=中上 | 黄色(1400-1500)=中游 | 蓝色(&lt;1400)=弱队 | 基准1500
         </div>

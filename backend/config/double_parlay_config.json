@@ -1,0 +1,6 @@
+{
+  "bet_mode": "fixed",
+  "base_stake": 10.0,
+  "target_profit": 1.0,
+  "max_round_losses": 8
+}

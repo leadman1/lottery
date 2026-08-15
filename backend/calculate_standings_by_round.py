@@ -24,17 +24,20 @@ def extract_round_number(round_name):
 
 def calculate_standings_by_round(league_code: str):
     """计算每轮积分榜（按原始轮次分组）"""
+    from app.database import SessionLocal
+    from app.models.league_data_models import LeagueMatch, TeamSeasonStats
+    from sqlalchemy import text
+    
     db = SessionLocal()
     
     try:
         print(f"开始计算 {league_code} 联赛每轮积分榜（按原始轮次）...")
         
-        # 清空该联赛的积分榜数据
+        # 清空该联赛的积分榜数据（使用原生SQL确保立即生效）
         print("清空旧的积分榜数据...")
-        db.query(TeamSeasonStats).filter(
-            TeamSeasonStats.league_code == league_code
-        ).delete()
+        db.execute(text(f"DELETE FROM team_season_stats WHERE league_code='{league_code}'"))
         db.commit()
+        print("清空完成!")
         
         # 获取所有赛季
         seasons_data = db.execute(text(
@@ -51,7 +54,7 @@ def calculate_standings_by_round(league_code: str):
             matches = db.query(LeagueMatch).filter(
                 LeagueMatch.league_code == league_code,
                 LeagueMatch.season == season,
-                LeagueMatch.status == 'finished',
+                LeagueMatch.status.in_(['finished', 'FINISHED', 'FINISH']),
                 LeagueMatch.home_score.isnot(None)
             ).order_by(
                 LeagueMatch.round_name,
@@ -61,13 +64,15 @@ def calculate_standings_by_round(league_code: str):
             if not matches:
                 continue
             
-            # 按原始轮次分组（只匹配 "第X轮" 格式）
+            # 按原始轮次分组（只匹配常规赛，排除冠军组/保级组/附加赛）
             rounds_data = {}
             for match in matches:
                 round_name = match.round_name or ''
-                # 只匹配 "第X轮" 格式，如 "第1轮"、"第2轮"
-                if re.match(r'^第\d+轮$', round_name):
-                    round_num = extract_round_number(round_name)
+                # 只匹配"第X轮"格式（常规赛），排除"冠军组第X轮"、"保级组第X轮"、"附加赛第X轮"
+                # 常规赛格式: "第1轮", "第22轮"等
+                match_result = re.match(r'^第(\d+)轮$', round_name)
+                if match_result:
+                    round_num = int(match_result.group(1))
                     if round_name not in rounds_data:
                         rounds_data[round_name] = {
                             'matches': [],
@@ -157,6 +162,11 @@ def calculate_standings_by_round(league_code: str):
                 
                 # 保存该轮积分榜（使用原始轮次名称作为标识）
                 for pos, (team_name, s) in enumerate(sorted_teams, 1):
+                    # 先删除可能存在的记录
+                    db.execute(text(
+                        f"DELETE FROM team_season_stats WHERE league_code='{league_code}' AND season='{season}' AND round_number={round_number} AND team_name=:team_name"
+                    ), {'team_name': team_name})
+                    
                     record = TeamSeasonStats(
                         league_code=league_code,
                         season=season,
@@ -187,7 +197,7 @@ def calculate_standings_by_round(league_code: str):
                     db.add(record)
                 
                 # 统计该轮有多少场比赛完成
-                finished_count = len([m for m in round_matches if m.status == 'finished'])
+                finished_count = len([m for m in round_matches if m.status and m.status.upper() == 'FINISHED'])
                 total_count = len(round_matches)
                 
                 print(f"  {round_name} (共{total_count}场): {finished_count}场已结束")

@@ -113,22 +113,34 @@ class DailyParlayService:
 
     # ==================== 生成 ====================
 
-    def generate_daily_parlay(self, db: Session, date_str: str = None) -> Dict[str, Any]:
-        """生成指定日期的每日2串1（幂等：当天已生成则直接返回）"""
-        if not date_str:
-            date_str = date.today().isoformat()
+    def generate_daily_parlay(self, db: Session, period: str = None) -> Dict[str, Any]:
+        """
+        生成指定期次的每日2串1（幂等：该期次已生成则直接返回）
+        
+        Args:
+            period: 竞彩期次（如260811），默认从今天的比赛获取
+        """
+        # 如果没有指定期次，从今天的比赛获取
+        if not period:
+            period = self._get_current_period(db)
+        
+        if not period:
+            return {"generated": False, "message": "无法获取当前期次，请先采集今日数据"}
 
-        # 幂等检查
-        existing = db.query(ParlayRecord).filter(ParlayRecord.bet_date == date_str).first()
+        # 幂等检查：按期次检查
+        existing = db.query(ParlayRecord).filter(
+            ParlayRecord.period == period,
+            ParlayRecord.period_index == 1  # 只检查第一单
+        ).first()
         if existing:
-            return {"generated": False, "message": "当天组合已存在", "record": self.serialize_record(existing)}
+            return {"generated": False, "message": f"期次{period}已出单", "record": self.serialize_record(existing)}
 
-        # 收集候选
-        candidates = self._collect_candidates(db, date_str)
+        # 收集该期次所有候选
+        candidates = self._collect_candidates_by_period(db, period)
         if len(candidates) < 2:
             return {
                 "generated": False,
-                "message": f"当天候选比赛不足2场（当前{len(candidates)}场），无法组成2串1",
+                "message": f"期次{period}候选比赛不足2场（{len(candidates)}场），无法组成2串1",
                 "candidates_count": len(candidates),
             }
 
@@ -172,7 +184,7 @@ class DailyParlayService:
         ]
 
         record = ParlayRecord(
-            combo_id=f"daily_{date_str}",
+            combo_id=f"daily_{period}",
             combo_type=f"daily_2x1_tier{tier}",
             total_odds=total_odds,
             confidence=confidence,
@@ -180,50 +192,110 @@ class DailyParlayService:
             status="pending",
             stake=stake,
             profit=0.0,
-            bet_date=date_str,
+            bet_date=date.today().isoformat(),
+            period=period,
+            period_index=1,
             bet_mode=self.config.bet_mode,
             round_id=round_id,
             round_index=round_index,
             cumulative_loss=cumulative_loss,
             round_result="ongoing",
-            note=f"每日2串1自动投注（{self.config.bet_mode}模式，第{tier}档选出）",
+            note=f"每日2串1自动投注（期次{period}，{self.config.bet_mode}模式，第{tier}档选出）",
         )
         db.add(record)
         db.commit()
         db.refresh(record)
         logger.info(
-            f"每日2串1已生成: {date_str} | 第{tier}档 | 赔率{total_odds} | "
+            f"每日2串1已生成: 期次{period} | 第{tier}档 | 赔率{total_odds} | "
             f"投入{stake}元 | 轮次{round_id}-{round_index} | 模式{self.config.bet_mode}"
         )
-        return {"generated": True, "tier": tier, "record": self.serialize_record(record), "candidates": evaluated}
+        return {"generated": True, "tier": tier, "period": period, "record": self.serialize_record(record), "candidates": evaluated}
 
-    def _collect_candidates(self, db: Session, date_str: str) -> List[MatchCandidate]:
-        """收集当天所有可投注候选比赛"""
-        target = date.fromisoformat(date_str)
-        start_dt = datetime.combine(target, datetime.min.time())
-        end_dt = start_dt + timedelta(days=1)
+    def _get_current_period(self, db: Session) -> str:
+        """获取今天对应的期次（基于竞彩期次规则：YYMMDD）"""
+        # 竞彩期次格式：YYMMDD，今天是2026-08-15，所以期次应该是260815
+        today = date.today()
+        # 生成今天的期次（6位数字：YYMMDD）
+        today_period = today.strftime('%y%m%d')  # 如 260815
+        
+        # 检查这个期次是否存在
+        match = db.query(Match).filter(
+            Match.period == today_period,
+            Match.status == MatchStatus.SCHEDULED,
+        ).first()
+        
+        if match:
+            return today_period
+        
+        # 如果今天期次不存在，查找包含今天日期的比赛的期次
+        today_str = today.isoformat()  # 2026-08-15
+        match = db.query(Match).filter(
+            Match.period.isnot(None),
+            Match.period != "",
+            Match.status == MatchStatus.SCHEDULED,
+            Match.match_time >= today_str,
+        ).order_by(Match.period.asc()).first()  # 取最早的期次
+        
+        if match and match.period:
+            return match.period
+        
+        # 如果还是找不到，返回字符串降序的第一个（兼容旧逻辑）
+        match = db.query(Match).filter(
+            Match.period.isnot(None),
+            Match.period != "",
+            Match.status == MatchStatus.SCHEDULED,
+        ).order_by(Match.period.desc()).first()
+        
+        if match and match.period:
+            return match.period
+        return None
 
+    def _collect_candidates_by_period(self, db: Session, period: str = None) -> List[MatchCandidate]:
+        """收集指定期次下有预测记录且有赔率的比赛作为候选"""
+        # 获取当前期次（如果未指定）
+        if not period:
+            period = self._get_current_period(db)
+        if not period:
+            return []
+        
+        # 获取该期次下所有比赛
         matches = db.query(Match).options(
             joinedload(Match.home_team), joinedload(Match.away_team)
         ).filter(
-            Match.match_time >= start_dt,
-            Match.match_time < end_dt,
+            Match.period == period,
             Match.status == MatchStatus.SCHEDULED,
         ).all()
-
+        
+        if not matches:
+            return []
+        
+        # 获取当天所有预测记录（按 match_id 分组，取最新一条）
+        today = date.today()
+        today_start = datetime.combine(today, datetime.min.time())
+        today_end = datetime.combine(today, datetime.max.time())
+        
+        all_predictions = db.query(Prediction).filter(
+            Prediction.created_at >= today_start,
+            Prediction.created_at <= today_end,
+        ).all()
+        
+        # 建立预测映射（取最新一条）
+        pred_map = {}
+        for p in all_predictions:
+            if p.match_id not in pred_map or p.id > pred_map[p.match_id].id:
+                pred_map[p.match_id] = p
+        
         candidates = []
         for m in matches:
-            # 取该比赛最新一条预测
-            pred = db.query(Prediction).filter(
-                Prediction.match_id == m.id
-            ).order_by(Prediction.id.desc()).first()
+            # 检查是否有预测记录
+            pred = pred_map.get(m.id)
             if not pred:
                 continue
-
+            
             odds_rec = db.query(Odds).filter(Odds.match_id == m.id).first()
             if not odds_rec:
                 continue
-
+            
             p_home = pred.home_win_prob or 0
             p_draw = pred.draw_prob or 0
             p_away = pred.away_win_prob or 0
@@ -232,11 +304,11 @@ class DailyParlayService:
             dir_odds = getattr(odds_rec, DIRECTION_ODDS_FIELD[direction], None)
             if not dir_odds or dir_odds <= 1.0:
                 continue
-
+            
             sorted_p = sorted(probs.values(), reverse=True)
             prob_diff = sorted_p[0] - sorted_p[1] if len(sorted_p) > 1 else 0
             confidence = pred.confidence or 0
-
+            
             candidates.append(MatchCandidate(
                 match_id=m.id,
                 league=m.league or "",
@@ -261,8 +333,22 @@ class DailyParlayService:
         if len(valid_candidates) < 2:
             return None, 0
         
+        # 只选择中等置信度的比赛（二档：45% <= 置信度 < 55%）
+        medium_conf_candidates = [c for c in valid_candidates if 0.45 <= c.confidence < 0.55]
+        
+        # 如果二档比赛不足2场，尝试扩展范围
+        if len(medium_conf_candidates) < 2:
+            # 扩展到 40% <= 置信度 < 60%
+            medium_conf_candidates = [c for c in valid_candidates if 0.40 <= c.confidence < 0.60]
+            if len(medium_conf_candidates) < 2:
+                # 再次扩展到 35% <= 置信度 < 65%
+                medium_conf_candidates = [c for c in valid_candidates if 0.35 <= c.confidence < 0.65]
+        
+        if len(medium_conf_candidates) < 2:
+            return None, 0
+        
         # 按综合评分降序排序
-        sorted_candidates = sorted(valid_candidates, key=lambda x: x.score, reverse=True)
+        sorted_candidates = sorted(medium_conf_candidates, key=lambda x: x.score, reverse=True)
         
         # 依次选择比赛，排除同联赛和同开赛时间
         selected = []
@@ -284,9 +370,13 @@ class DailyParlayService:
         
         if len(selected) >= 2:
             # 判断使用了哪一档
-            tier = 1 if (selected[0].confidence >= 0.55 and selected[0].prob_diff >= 0.10 and 
-                         selected[1].confidence >= 0.55 and selected[1].prob_diff >= 0.10) else \
-                   2 if (selected[0].confidence >= 0.45 and selected[1].confidence >= 0.45) else 3
+            conf_avg = (selected[0].confidence + selected[1].confidence) / 2
+            if conf_avg >= 0.50:
+                tier = 1  # 较高置信度
+            elif conf_avg >= 0.45:
+                tier = 2  # 中等置信度
+            else:
+                tier = 3  # 扩展范围
             return (selected[0], selected[1]), tier
         
         return None, 0
@@ -294,31 +384,37 @@ class DailyParlayService:
     def _eval_candidate(self, c: MatchCandidate, selected_ids: set) -> dict:
         """为候选比赛标注档位达标情况和落选原因"""
         tiers_passed = []
-        reasons = []
 
+        # 中等置信度档位（主要选择档位）
+        if 0.45 <= c.confidence < 0.55:
+            tiers_passed.append("tier2")  # 中等置信度档
+        # 高置信度档位
         if c.confidence >= 0.55 and c.prob_diff >= 0.10:
             tiers_passed.append("tier1")
-        if c.confidence >= 0.45:
-            tiers_passed.append("tier2")
-        tiers_passed.append("tier3")  # 所有人都过三档
+        # 低置信度档位（保底）
+        if c.confidence >= 0.35:
+            tiers_passed.append("tier3")
 
         if c.match_id in selected_ids:
             status = "selected"
             reason = "被选中"
-        elif c.confidence < 0.45:
-            status = "rejected"
-            reason = f"置信度不足（{c.confidence:.1%} < 45%）"
-        elif c.confidence < 0.55 or c.prob_diff < 0.10:
-            status = "rejected"
-            parts = []
-            if c.confidence < 0.55:
-                parts.append(f"置信度 {c.confidence:.1%} < 55%")
-            if c.prob_diff < 0.10:
-                parts.append(f"概率差 {c.prob_diff:.1%} < 10%")
-            reason = "、".join(parts) + "，无法进入一档"
+        elif 0.45 <= c.confidence < 0.55:
+            # 中等置信度比赛
+            status = "candidate"
+            reason = "中等置信度候选"
+        elif 0.40 <= c.confidence < 0.60:
+            # 扩展范围
+            status = "extended"
+            reason = "扩展置信度范围"
+        elif c.confidence >= 0.55:
+            status = "high_conf"
+            reason = "置信度较高"
+        elif c.confidence >= 0.35:
+            status = "low_conf"
+            reason = "置信度偏低"
         else:
-            status = "rejected"
-            reason = "综合评分不足（输给同档其他候选）"
+            status = "too_low"
+            reason = f"置信度过低（{c.confidence:.1%}）"
 
         direction_prob = c.prob_home if c.direction == "home" else (c.prob_draw if c.direction == "draw" else c.prob_away)
         return {
@@ -343,6 +439,52 @@ class DailyParlayService:
             "tiers_passed": tiers_passed,
             "status": status,
             "reason": reason,
+        }
+
+    def get_candidates_by_period(self, db: Session, period: str = None) -> Dict[str, Any]:
+        """获取指定期次的候选比赛详情（从当天预测分析中获取）"""
+        # 获取当前期次
+        if not period:
+            period = self._get_current_period(db)
+        if not period:
+            return {
+                "period": None,
+                "candidates": [],
+                "count": 0,
+                "message": "无法获取当前期次，请先采集今日数据",
+            }
+            
+        # 获取候选比赛
+        candidates = self._collect_candidates_by_period(db, period)
+        if len(candidates) < 2:
+            return {
+                "period": period,
+                "candidates": [],
+                "count": len(candidates),
+                "message": f"期次{period}中已预测且有赔率的比赛不足2场（{len(candidates)}场），请先运行预测分析",
+            }
+            
+        pair, tier = self._select_pair(candidates)
+        selected_ids = {c.match_id for c in pair} if pair else set()
+        evaluated = [self._eval_candidate(c, selected_ids) for c in candidates]
+            
+        # 补充各方向赔率
+        for ev in evaluated:
+            m = db.query(Match).filter(Match.id == ev["match_id"]).first()
+            if m:
+                odds_rec = db.query(Odds).filter(Odds.match_id == m.id).first()
+                if odds_rec:
+                    ev["odds_home"] = odds_rec.home_win
+                    ev["odds_draw"] = odds_rec.draw
+                    ev["odds_away"] = odds_rec.away_win
+            
+        # 按 score 降序排列
+        evaluated.sort(key=lambda x: x["score"], reverse=True)
+        return {
+            "period": period,
+            "candidates": evaluated,
+            "count": len(evaluated),
+            "selected_pair_tier": tier,
         }
 
     def get_candidates(self, db: Session, date_str: str = None) -> Dict[str, Any]:

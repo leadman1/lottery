@@ -11,6 +11,7 @@ import {
   LineChartOutlined,
   CalendarOutlined,
   PieChartOutlined,
+  HistoryOutlined,
 } from '@ant-design/icons';
 import { getLeagues, getSeasons, getStandings, getEloRanking, League, Season, Standings, EloRanking } from '@/api/leagueData';
 
@@ -73,7 +74,7 @@ const LeagueDataCenter: React.FC = () => {
       // 并行加载积分榜和Elo排行
       const [standingsRes, eloRes] = await Promise.all([
         getStandings(leagueCode, currentSeason, selectedRound),
-        getEloRanking(leagueCode, 20),
+        getEloRanking(leagueCode, currentSeason, 20),
       ]);
       
       if (standingsRes.data?.data) {

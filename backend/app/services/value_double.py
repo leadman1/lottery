@@ -207,31 +207,81 @@ class ValueDoubleService:
         """获取某方向赔率"""
         return getattr(candidate, f'odds_{direction}', 0)
     
+    def _get_current_period(self, db: Session) -> str:
+        """获取今天对应的期次（基于竞彩期次规则：YYMMDD）"""
+        today = date.today()
+        today_period = today.strftime('%y%m%d')
+        
+        match = db.query(Match).filter(
+            Match.period == today_period,
+            Match.status == MatchStatus.SCHEDULED,
+        ).first()
+        
+        if match:
+            return today_period
+        
+        # 查找包含今天日期的比赛的期次
+        today_str = today.isoformat()
+        match = db.query(Match).filter(
+            Match.period.isnot(None),
+            Match.period != "",
+            Match.status == MatchStatus.SCHEDULED,
+            Match.match_time >= today_str,
+        ).order_by(Match.period.asc()).first()
+        
+        if match and match.period:
+            return match.period
+        
+        # 兼容旧逻辑
+        match = db.query(Match).filter(
+            Match.period.isnot(None),
+            Match.period != "",
+            Match.status == MatchStatus.SCHEDULED,
+        ).order_by(Match.period.desc()).first()
+        
+        if match and match.period:
+            return match.period
+        return None
+    
     def collect_candidates(self, db: Session, date_str: str = None) -> List[DoubleBetCandidate]:
-        """收集指定日期的所有候选比赛"""
-        if not date_str:
-            date_str = date.today().isoformat()
+        """收集今天期次下有预测记录的所有候选比赛"""
+        # 获取今天期次
+        period = self._get_current_period(db)
+        if not period:
+            return []
         
-        target = date.fromisoformat(date_str)
-        start_dt = datetime.combine(target, datetime.min.time())
-        end_dt = start_dt + timedelta(days=1)
-        
-        # 查询当日所有比赛
+        # 查询今天期次下所有比赛
         matches = db.query(Match).options(
             joinedload(Match.home_team),
             joinedload(Match.away_team)
         ).filter(
-            Match.match_time >= start_dt,
-            Match.match_time < end_dt,
+            Match.period == period,
+            Match.status == MatchStatus.SCHEDULED,
         ).all()
+        
+        if not matches:
+            return []
+        
+        # 获取当天所有预测记录（按 match_id 分组，取最新一条）
+        today = date.today()
+        today_start = datetime.combine(today, datetime.min.time())
+        today_end = datetime.combine(today, datetime.max.time())
+        
+        all_predictions = db.query(Prediction).filter(
+            Prediction.created_at >= today_start,
+            Prediction.created_at <= today_end,
+        ).all()
+        
+        # 建立预测映射
+        pred_map = {}
+        for p in all_predictions:
+            if p.match_id not in pred_map or p.id > pred_map[p.match_id].id:
+                pred_map[p.match_id] = p
         
         candidates = []
         for m in matches:
-            # 获取预测
-            pred = db.query(Prediction).filter(
-                Prediction.match_id == m.id
-            ).order_by(Prediction.id.desc()).first()
-            
+            # 获取预测（使用预测映射）
+            pred = pred_map.get(m.id)
             if not pred:
                 continue
             

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   Card, Row, Col, Button, Table, Tag, Space, Statistic,
   DatePicker, message, Timeline, Badge, Descriptions, Tooltip,
-  Switch, TimePicker, Select,
+  Switch, TimePicker, Select, Collapse,
 } from 'antd'
 import {
   CloudDownloadOutlined, ReloadOutlined, ClockCircleOutlined,
@@ -518,7 +518,7 @@ export default function DataCollection() {
           <div style={{ marginTop: 16 }}>
             <div style={{ color: '#666', marginBottom: 8 }}>最近赛果采集记录：</div>
             <Timeline
-              items={schedulerInfo.results_history.slice(0, 5).map((h: CollectionRecord) => ({
+              items={schedulerInfo.results_history.slice(0, 2).map((h: CollectionRecord) => ({
                 color: h.success ? 'green' : 'red',
                 dot: h.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />,
                 children: (
@@ -531,6 +531,31 @@ export default function DataCollection() {
                 ),
               }))}
             />
+            {schedulerInfo.results_history.length > 2 && (
+              <Collapse
+                ghost
+                items={[{
+                  key: 'more-results',
+                  label: <a style={{ color: '#888' }}>展开更多 ({schedulerInfo.results_history.length - 2}条)</a>,
+                  children: (
+                    <Timeline
+                      items={schedulerInfo.results_history.slice(2).map((h: CollectionRecord) => ({
+                        color: h.success ? 'green' : 'red',
+                        dot: h.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />,
+                        children: (
+                          <span style={{ color: h.success ? '#333' : '#ff4d4f' }}>
+                            <Tag color={h.triggered_by === 'scheduler' ? 'blue' : 'orange'} style={{ marginRight: 8 }}>
+                              {h.triggered_by === 'scheduler' ? '自动' : '手动'}
+                            </Tag>
+                            {h.message}
+                          </span>
+                        ),
+                      }))}
+                    />
+                  )
+                }]}
+              />
+            )}
           </div>
         ) : null}
       </Card>
@@ -546,30 +571,67 @@ export default function DataCollection() {
         }
       >
         {schedulerInfo?.fetch_history?.length ? (
-          <Timeline
-            items={schedulerInfo.fetch_history.map((h: CollectionRecord) => ({
-              color: h.success ? 'green' : 'red',
-              dot: h.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />,
-              children: (
-                <div>
-                  <span style={{ marginRight: 8 }}>
-                    <Tag color={h.triggered_by === 'scheduler' ? 'blue' : 'orange'}>
-                      {h.triggered_by === 'scheduler' ? '自动' : '手动'}
-                    </Tag>
-                    {h.date}
-                  </span>
-                  <span style={{ color: h.success ? '#333' : '#ff4d4f' }}>
-                    {h.message}
-                  </span>
-                  {h.elapsed_seconds && (
-                    <span style={{ color: '#999', marginLeft: 8, fontSize: 12 }}>
-                      ({h.elapsed_seconds}s)
+          <>
+            <Timeline
+              items={schedulerInfo.fetch_history.slice(0, 3).map((h: CollectionRecord) => ({
+                color: h.success ? 'green' : 'red',
+                dot: h.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />,
+                children: (
+                  <div>
+                    <span style={{ marginRight: 8 }}>
+                      <Tag color={h.triggered_by === 'scheduler' ? 'blue' : 'orange'}>
+                        {h.triggered_by === 'scheduler' ? '自动' : '手动'}
+                      </Tag>
+                      {h.date}
                     </span>
-                  )}
-                </div>
-              ),
-            }))}
-          />
+                    <span style={{ color: h.success ? '#333' : '#ff4d4f' }}>
+                      {h.message}
+                    </span>
+                    {h.elapsed_seconds && (
+                      <span style={{ color: '#999', marginLeft: 8, fontSize: 12 }}>
+                        ({h.elapsed_seconds}s)
+                      </span>
+                    )}
+                  </div>
+                ),
+              }))}
+            />
+            {schedulerInfo.fetch_history.length > 3 && (
+              <Collapse
+                ghost
+                items={[{
+                  key: 'more-fetch',
+                  label: <a style={{ color: '#888' }}>展开更多 ({schedulerInfo.fetch_history.length - 3}条)</a>,
+                  children: (
+                    <Timeline
+                      items={schedulerInfo.fetch_history.slice(3).map((h: CollectionRecord) => ({
+                        color: h.success ? 'green' : 'red',
+                        dot: h.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />,
+                        children: (
+                          <div>
+                            <span style={{ marginRight: 8 }}>
+                              <Tag color={h.triggered_by === 'scheduler' ? 'blue' : 'orange'}>
+                                {h.triggered_by === 'scheduler' ? '自动' : '手动'}
+                              </Tag>
+                              {h.date}
+                            </span>
+                            <span style={{ color: h.success ? '#333' : '#ff4d4f' }}>
+                              {h.message}
+                            </span>
+                            {h.elapsed_seconds && (
+                              <span style={{ color: '#999', marginLeft: 8, fontSize: 12 }}>
+                                ({h.elapsed_seconds}s)
+                              </span>
+                            )}
+                          </div>
+                        ),
+                      }))}
+                    />
+                  )
+                }]}
+              />
+            )}
+          </>
         ) : (
           <div style={{ textAlign: 'center', color: '#999', padding: 20 }}>
             暂无采集记录，点击上方"立即采集"按钮开始

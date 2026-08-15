@@ -604,29 +604,29 @@ export default function DailyParlay() {
                   <tr style={{ background: '#fafafa' }}>
                     <th style={{ borderBottom: '1px solid #f0f0f0' }}>档位</th>
                     <th style={{ borderBottom: '1px solid #f0f0f0' }}>条件</th>
-                    <th style={{ borderBottom: '1px solid #f0f0f0' }}>排除规则</th>
+                    <th style={{ borderBottom: '1px solid #f0f0f0' }}>说明</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td style={{ borderBottom: '1px solid #f0f0f0' }}><Tag color="green">一档</Tag></td>
-                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>置信度 ≥ 55% <b>且</b> 概率差 ≥ 10%</td>
-                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>排除同联赛 + 同时开赛</td>
+                    <td style={{ borderBottom: '1px solid #f0f0f0' }}><Tag color="blue">中等置信度</Tag></td>
+                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>45% ≤ 置信度 &lt; 55%</td>
+                    <td style={{ borderBottom: '1px solid #f0f0f0' }}><b>主要选择</b></td>
                   </tr>
                   <tr>
-                    <td style={{ borderBottom: '1px solid #f0f0f0' }}><Tag color="orange">二档</Tag></td>
-                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>置信度 ≥ 45%</td>
-                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>仅排除同时开赛</td>
+                    <td style={{ borderBottom: '1px solid #f0f0f0' }}><Tag color="orange">扩展范围</Tag></td>
+                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>40% ≤ 置信度 &lt; 60%</td>
+                    <td style={{ borderBottom: '1px solid #f0f0f0' }}>中等置信度不足时扩展</td>
                   </tr>
                   <tr>
-                    <td><Tag color="red">三档</Tag></td>
-                    <td>无条件（保底）</td>
-                    <td>无排除</td>
+                    <td><Tag color="purple">保底范围</Tag></td>
+                    <td>35% ≤ 置信度 &lt; 65%</td>
+                    <td>最后保底</td>
                   </tr>
                 </tbody>
               </table>
               <div style={{ marginTop: 6, color: '#888', fontSize: 12 }}>
-                每档均选「两场综合评分之和最高」的组合。组合赔率 = 两场方向赔率相乘。
+                只选择中等置信度（45%-55%）的比赛，按综合评分排序，同联赛同时开赛需排除一组。
               </div>
             </div>
             <div style={{ marginBottom: 12 }}>
@@ -682,13 +682,24 @@ export default function DailyParlay() {
                   }
                   columns={[
                     {
+                      title: '序号',
+                      key: 'index',
+                      width: 60,
+                      fixed: 'left',
+                      render: (_: unknown, r: Candidate, idx: number) => idx + 1,
+                    },
+                    {
                       title: '状态',
                       dataIndex: 'status',
-                      width: 80,
+                      width: 100,
                       fixed: 'left',
                       render: (v: string) => {
                         if (v === 'selected') return <Tag color="green">选中</Tag>
-                        return <Tag color="default">未选</Tag>
+                        if (v === 'candidate') return <Tag color="blue">候选</Tag>
+                        if (v === 'extended') return <Tag color="orange">扩展</Tag>
+                        if (v === 'high_conf') return <Tag color="purple">高置信</Tag>
+                        if (v === 'low_conf') return <Tag color="cyan">低置信</Tag>
+                        return <Tag color="default">偏低</Tag>
                       },
                     },
                     {
@@ -767,9 +778,9 @@ export default function DailyParlay() {
                       width: 120,
                       render: (_: unknown, r: Candidate) => (
                         <>
-                          {r.tiers_passed?.includes('tier1') && <Tag color="green">一档</Tag>}
-                          {r.tiers_passed?.includes('tier2') && <Tag color="orange">二档</Tag>}
-                          <Tag color="red">三档</Tag>
+                          {r.tiers_passed?.includes('tier2') && <Tag color="blue">中等置信度</Tag>}
+                          {r.tiers_passed?.includes('tier1') && <Tag color="green">高置信度</Tag>}
+                          {r.tiers_passed?.includes('tier3') && <Tag color="purple">保底</Tag>}
                         </>
                       ),
                     },
