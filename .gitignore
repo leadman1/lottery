@@ -45,6 +45,7 @@ frontend/node_modules/
 
 # Qoder
 .qoder/
+.qoder-cn/
 
 # Temporary files
 *.tmp

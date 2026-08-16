@@ -1,0 +1,118 @@
+// 彩票预测系统 - 回测引擎架构图
+// 技能: system-modeler + graphviz
+// 展示回测系统的插件化架构设计
+
+digraph BacktestArchitecture {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Microsoft YaHei"];
+    edge [fontname="Microsoft YaHei"];
+    
+    label="彩票预测系统 - 回测引擎架构 (插件化)";
+    labelloc=t;
+    fontsize=16;
+    
+    // ====== 核心引擎 ======
+    subgraph cluster_core {
+        label="Backtest Engine Core";
+        style=solid;
+        color=darkblue;
+        
+        engine [label="Backtest Engine\n核心调度器", shape=ellipse, style=filled, fillcolor=lightyellow];
+        strategy_manager [label="Strategy Manager\n策略管理器", shape=box, style=filled, fillcolor=mistyrose];
+        config_loader [label="Config Loader\n配置加载器", shape=box, style=filled, fillcolor=mistyrose];
+    }
+    
+    // ====== 插件系统 ======
+    subgraph cluster_plugins {
+        label="插件系统 (Plugins)";
+        style=solid;
+        color=darkgreen;
+        
+        // Data Sources
+        subgraph cluster_data {
+            label="Data Sources";
+            style=dashed;
+            
+            ds_history [label="HistoryDB\n历史数据库", shape=folder, style=filled, fillcolor=lightgreen];
+        }
+        
+        // Predictors
+        subgraph cluster_predictors {
+            label="Predictors (预测器)";
+            style=dashed;
+            
+            pred_v3 [label="V3 Fusion\n三源融合预测", shape=folder, style=filled, fillcolor=lightblue];
+            pred_real [label="Real Engine\n真实引擎预测", shape=folder, style=filled, fillcolor=lightblue];
+        }
+        
+        // Filters
+        subgraph cluster_filters {
+            label="Filters (过滤器)";
+            style=dashed;
+            
+            filter_conf [label="Confidence Filter\n置信度过滤", shape=folder, style=filled, fillcolor=lightpink];
+            filter_odds [label="Odds Range Filter\n赔率范围过滤", shape=folder, style=filled, fillcolor=lightpink];
+            filter_value [label="Value Bet Filter\n价值投注过滤", shape=folder, style=filled, fillcolor=lightpink];
+            filter_cold [label="Cold Surprise Filter\n冷门过滤", shape=folder, style=filled, fillcolor=lightpink];
+        }
+        
+        // Evaluators
+        subgraph cluster_evaluators {
+            label="Evaluators (评估器)";
+            style=dashed;
+            
+            eval_hit [label="Hit Rate\n命中率评估", shape=folder, style=filled, fillcolor=lavender];
+            eval_roi [label="ROI Evaluator\n投资回报评估", shape=folder, style=filled, fillcolor=lavender];
+        }
+        
+        // Strategies
+        subgraph cluster_strategies {
+            label="Strategies (投注策略)";
+            style=dashed;
+            
+            strat_www [label="Win-Draw-Win\n胜平负策略", shape=folder, style=filled, fillcolor=lightyellow];
+            strat_value [label="Value Bet Strategy\n价值投注策略", shape=folder, style=filled, fillcolor=lightyellow];
+            strat_cold [label="Cold Surprise Strategy\n冷门策略", shape=folder, style=filled, fillcolor=lightyellow];
+        }
+    }
+    
+    // ====== 配置与输出 ======
+    subgraph cluster_config {
+        label="配置与输出";
+        style=solid;
+        color=darkorange;
+        
+        config [label="策略配置文件\ndaily_parlay_config.json", shape=note, style=filled, fillcolor=wheat];
+        report [label="回测报告\naccuracy_report.json", shape=note, style=filled, fillcolor=wheat];
+    }
+    
+    // ====== 关系连线 ======
+    config_loader -> config [label="读取"];
+    engine -> strategy_manager [label="调用"];
+    engine -> config_loader [label="加载配置"];
+    
+    strategy_manager -> pred_v3 [label="使用"];
+    strategy_manager -> pred_real [label="使用"];
+    
+    pred_v3 -> ds_history [label="获取数据"];
+    pred_real -> ds_history [label="获取数据"];
+    
+    pred_v3 -> filter_conf [label="过滤"];
+    pred_v3 -> filter_odds [label="过滤"];
+    pred_v3 -> filter_value [label="过滤"];
+    pred_v3 -> filter_cold [label="过滤"];
+    
+    filter_conf -> strat_www [label="候选"];
+    filter_odds -> strat_www;
+    filter_value -> strat_value;
+    filter_cold -> strat_cold;
+    
+    strat_www -> eval_hit [label="评估"];
+    strat_www -> eval_roi [label="评估"];
+    strat_value -> eval_hit;
+    strat_value -> eval_roi;
+    strat_cold -> eval_hit;
+    strat_cold -> eval_roi;
+    
+    engine -> report [label="生成"];
+}

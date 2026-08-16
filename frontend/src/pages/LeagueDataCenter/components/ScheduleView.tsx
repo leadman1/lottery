@@ -125,7 +125,28 @@ const ScheduleView: React.FC<Props> = ({ leagueCode, season }) => {
       const res = await fetch(`/api/league/${leagueCode}/${season}/rounds`);
       const data = await res.json();
       if (data.code === 0 && data.data?.rounds) {
-        setRounds(data.data.rounds);
+        const roundsData = data.data.rounds;
+        setRounds(roundsData);
+        
+        // 自动选择最新一个有比赛结果的轮次来显示积分榜
+        // 优先选择最后一轮（已完成比赛的那轮）
+        if (roundsData.length > 0) {
+          // 从最后一轮往前找，找到有比赛结果的轮次
+          for (let i = roundsData.length - 1; i >= 0; i--) {
+            const roundNum = roundsData[i].round_number;
+            // 检查该轮是否有已结束的比赛
+            const checkRes = await fetch(`/api/league/${leagueCode}/${season}/schedule?round_num=${roundNum}&limit=10&status=finished`);
+            const checkData = await checkRes.json();
+            if (checkData.code === 0 && checkData.data?.matches?.length > 0) {
+              setSelectedRound(roundNum);
+              break;
+            }
+          }
+          // 如果没找到已完成的轮次，选择最新一轮
+          if (!selectedRound) {
+            setSelectedRound(roundsData[roundsData.length - 1].round_number);
+          }
+        }
       }
     } catch (error) {
       console.error('加载轮次失败:', error);

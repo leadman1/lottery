@@ -789,15 +789,17 @@ class DailyParlayService:
         }
 
     def get_records(self, db: Session, limit: int = 100) -> List[dict]:
+        # 只查询每日2串1的记录（不包含双选2串1）
         records = db.query(ParlayRecord).filter(
-            ParlayRecord.bet_date.isnot(None)
+            ParlayRecord.combo_type.like("daily_2x1%")
         ).order_by(ParlayRecord.bet_date.desc(), ParlayRecord.id.desc()).limit(limit).all()
         return [self.serialize_record(r) for r in records]
 
     def get_stats(self, db: Session) -> dict:
         """台账统计：总投入/总盈利/命中率/轮次统计/最大连黑/当前轮进度"""
+        # 只查询每日2串1的记录（不包含双选2串1）
         records = db.query(ParlayRecord).filter(
-            ParlayRecord.bet_date.isnot(None)
+            ParlayRecord.combo_type.like("daily_2x1%")
         ).order_by(ParlayRecord.id.asc()).all()
 
         settled = [r for r in records if r.status in ("won", "lost")]

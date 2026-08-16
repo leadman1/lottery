@@ -1,0 +1,137 @@
+// 彩票预测系统 - 系统架构图
+// 技能: system-modeler + graphviz
+// 证据来源: backend/app/main.py, frontend/src 结构, 目录结构分析
+
+digraph LotteryPredictionSystem {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Microsoft YaHei"];
+    edge [fontname="Microsoft YaHei"];
+    
+    // 标题
+    label="彩票预测系统 V1.0 架构图";
+    labelloc=t;
+    fontsize=16;
+    
+    // ====== 外部系统 ======
+    subgraph cluster_external {
+        label="外部系统";
+        style=dashed;
+        color=gray;
+        
+        user [label="用户", shape=person];
+        jingcai [label="竞彩网 API", shape=component];
+        okooo [label="澳客网 API", shape=component];
+        api_football [label="API-Football", shape=component];
+    }
+    
+    // ====== 前端容器 ======
+    subgraph cluster_frontend {
+        label="前端 (React + TypeScript + Vite)";
+        style=solid;
+        color=blue;
+        
+        fe_pages [label="Pages (20+页面)\nDashboard|Matches|Prediction\nParlayGenerator|DailyParlay\nLeagueDataCenter|KLeague...", shape=folder];
+        fe_components [label="Components\nLayout|BetSlip|GitBackupPanel", shape=folder];
+        fe_api [label="API Client\nleagueData.ts", shape=folder];
+        fe_contexts [label="Contexts\nBetSlipContext", shape=folder];
+    }
+    
+    // ====== 后端容器 ======
+    subgraph cluster_backend {
+        label="后端 (FastAPI + SQLAlchemy)";
+        style=solid;
+        color=darkgreen;
+        
+        // Routers
+        subgraph cluster_routers {
+            label="Routers (20个)";
+            style=dashed;
+            routers [label="team|match|prediction|fetch\nkleague|elo|bet_slip|history\nleague_config|analyzer|parlay\nparlay_records|backtest|daily_parlay\nvalue_double|team_elo_v2|...", shape=note];
+        }
+        
+        // Services
+        subgraph cluster_services {
+            label="Services";
+            style=dashed;
+            
+            prediction_service [label="Prediction Engine\n预测引擎服务", shape=component];
+            elo_service [label="Elo Services\nELO计算/更新服务", shape=component];
+            scraper_service [label="Scrapers\n竞彩采集|澳客采集", shape=component];
+            scheduler_service [label="Scheduler\n定时调度服务", shape=component];
+            backtest_service [label="Backtest Engine\n回测引擎", shape=component];
+            auto_parlay_service [label="Auto Parlay\n自动组单服务", shape=component];
+        }
+        
+        // Models
+        subgraph cluster_models {
+            label="Models (数据模型)";
+            style=dashed;
+            models [label="team|prediction|odds\nleague_elo|team_elo_v2\nparlay_record|bet_slip\nleague_config|...", shape=note];
+        }
+        
+        // Schemas
+        subgraph cluster_schemas {
+            label="Schemas (Pydantic)";
+            schemas [label="数据验证 schemas", shape=note];
+        }
+    }
+    
+    // ====== 数据库 ======
+    subgraph cluster_database {
+        label="数据库 (SQLite/PostgreSQL)";
+        style=solid;
+        color=darkorange;
+        
+        db_main [label="主数据库\nfootball_prediction_v2.db", shape=cylinder];
+        db_history [label="历史数据库\n历史比赛数据", shape=cylinder];
+        db_config [label="配置数据库\nleagues.json", shape=cylinder];
+    }
+    
+    // ====== 关系 ======
+    // 外部系统到前端
+    user -> fe_pages [label="HTTP/HTTPS"];
+    
+    // 前端到后端
+    fe_pages -> backend_api [label="REST API", style=bold];
+    fe_api -> backend_api;
+    
+    // 后端API入口
+    backend_api [label="API Gateway\n/settings.API_PREFIX", shape=diamond, style=filled, fillcolor=lightyellow];
+    backend_api -> routers;
+    
+    // 采集服务到外部
+    scraper_service -> jingcai [label="爬取数据"];
+    scraper_service -> okooo [label="爬取数据"];
+    scraper_service -> api_football [label="获取赔率"];
+    
+    // 服务到数据库
+    prediction_service -> db_main [label="读写预测"];
+    elo_service -> db_main [label="更新ELO"];
+    scraper_service -> db_main [label="写入赛果"];
+    backtest_service -> db_history [label="查询历史"];
+    auto_parlay_service -> db_main [label="查询/写入"];
+    
+    // Scheduler触发
+    scheduler_service -> scraper_service [label="触发采集"];
+    scheduler_service -> elo_service [label="触发更新"];
+    
+    // 回测系统
+    subgraph cluster_backtest {
+        label="回测系统 (插件化)";
+        style=dotted;
+        color=purple;
+        
+        bt_predictors [label="Predictors\nv3_fusion|real_engine", shape=folder];
+        bt_evaluators [label="Evaluators\nhit_rate|roi", shape=folder];
+        bt_filters [label="Filters\nconfidence|odds_range\nvalue_bet|cold_surprise", shape=folder];
+        bt_strategies [label="Strategies\nwin_draw_win|value_bet\ncold_surprise", shape=folder];
+        bt_data_sources [label="Data Sources\nhistory_db", shape=folder];
+    }
+    
+    backtest_service -> bt_predictors;
+    backtest_service -> bt_evaluators;
+    backtest_service -> bt_filters;
+    backtest_service -> bt_strategies;
+    backtest_service -> bt_data_sources;
+    bt_data_sources -> db_history [label="读取"];
+}

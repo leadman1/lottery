@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import engine, Base
-from app.routers import team, match, prediction, fetch, kleague, elo, bet_slip, history, league_config, analyzer, parlay, parlay_records, elo_management, backtest, daily_parlay, value_double, value_double_v2, value_double_history, elo_system, team_elo_v2, league_data, git_backup, data_import, double_parlay
+from app.routers import team, match, prediction, fetch, kleague, elo, bet_slip, history, league_config, analyzer, parlay, parlay_records, elo_management, backtest, daily_parlay, elo_system, team_elo_v2, league_data, git_backup, data_import, double_parlay
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 # 配置日志
@@ -67,9 +67,6 @@ app.include_router(parlay_records.router, prefix=settings.API_PREFIX)
 app.include_router(elo_management.router, prefix=settings.API_PREFIX)
 app.include_router(backtest.router, prefix=settings.API_PREFIX)
 app.include_router(daily_parlay.router, prefix=settings.API_PREFIX)
-app.include_router(value_double.router, prefix=settings.API_PREFIX)
-app.include_router(value_double_v2.router, prefix=settings.API_PREFIX)
-app.include_router(value_double_history.router, prefix=settings.API_PREFIX)
 app.include_router(elo_system.router, prefix=settings.API_PREFIX)
 app.include_router(team_elo_v2.router, prefix=settings.API_PREFIX)
 app.include_router(league_data.router, prefix=settings.API_PREFIX)

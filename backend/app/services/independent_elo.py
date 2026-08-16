@@ -3,6 +3,7 @@
 
 基于联赛内部历史战绩计算Elo评分
 """
+import math
 from typing import Dict, Tuple, Optional, List
 from datetime import datetime, date
 from sqlalchemy.orm import Session
@@ -26,6 +27,12 @@ class IndependentEloCalculator:
     DEFAULT_HOME_ADVANTAGE = 65.0
     DEFAULT_FLOOR = 1000.0
     DEFAULT_CEILING = 2000.0
+    
+    # 平局概率模型默认参数（随两队 elo 差距指数衰减）
+    DEFAULT_DRAW_BASE = 0.27     # 势均力敌时的基础平局率
+    DEFAULT_DRAW_SCALE = 400.0   # elo 差距越大平局率越低（衰减尺度）
+    DEFAULT_DRAW_MIN = 0.10
+    DEFAULT_DRAW_MAX = 0.33
     
     def __init__(self, db: Session, league_code: str, league_name: str = None):
         self.db = db
@@ -77,46 +84,37 @@ class IndependentEloCalculator:
     
     def calculate_expected_score(self, home_elo: float, away_elo: float) -> Tuple[float, float, float]:
         """
-        计算预期胜率（基于Elo）
+        计算预期胜平负概率（基于Elo，含真实平局概率）
         
         Args:
             home_elo: 主队Elo
             away_elo: 客队Elo
         
         Returns:
-            (home_win_prob, draw_prob, away_win_prob)
+            (home_win_prob, draw_prob, away_win_prob)，三者之和恒为 1
         """
         # 主场优势
         adjusted_home_elo = home_elo + self.home_advantage
-        
-        # Elo差值
-        elo_diff = adjusted_home_elo - away_elo
-        
-        # 使用Elo公式计算主场胜率
-        # R_h = 1 / (1 + 10^((Elo_a - Elo_h) / 400))
-        home_win_prob = 1.0 / (1.0 + 10.0 ** ((away_elo - adjusted_home_elo) / 400.0))
-        
-        # 类似地计算客场胜率
         adjusted_away_elo = away_elo - self.home_advantage
+
+        # 主/客胜率（标准Elo二项公式，两者之和恒为1）
+        home_win_prob = 1.0 / (1.0 + 10.0 ** ((away_elo - adjusted_home_elo) / 400.0))
         away_win_prob = 1.0 / (1.0 + 10.0 ** ((home_elo - adjusted_away_elo) / 400.0))
-        
-        # 平局概率（通过归一化调整）
-        # 简单方法：假设平局概率与双方胜率差成反比
-        win_rate_sum = home_win_prob + away_win_prob
-        if win_rate_sum > 0:
-            # 缩放使得概率和为1
-            draw_prob = max(0, 1.0 - win_rate_sum)
-            # 调整使得总和为1
-            total = home_win_prob + draw_prob + away_win_prob
-            if total > 0:
-                home_win_prob = home_win_prob / total
-                draw_prob = draw_prob / total
-                away_win_prob = away_win_prob / total
+
+        # 平局概率：两队实力越接近平局可能性越高，差距越大平局越低
+        elo_gap = abs(home_elo - away_elo)
+        draw_prob = self.DEFAULT_DRAW_BASE * math.exp(-elo_gap / self.DEFAULT_DRAW_SCALE)
+        draw_prob = max(self.DEFAULT_DRAW_MIN, min(self.DEFAULT_DRAW_MAX, draw_prob))
+
+        # 将胜率缩放到 (1 - draw_prob) 区间内，保证三者之和为 1
+        total_win = home_win_prob + away_win_prob
+        if total_win > 0:
+            home_win_prob = (1.0 - draw_prob) * home_win_prob / total_win
+            away_win_prob = (1.0 - draw_prob) * away_win_prob / total_win
         else:
-            draw_prob = 0.33
-            home_win_prob = 0.33
-            away_win_prob = 0.34
-        
+            home_win_prob = (1.0 - draw_prob) / 2.0
+            away_win_prob = (1.0 - draw_prob) / 2.0
+
         return home_win_prob, draw_prob, away_win_prob
     
     def calculate_elo_prob(self, home_team_name: str, away_team_name: str) -> Dict[str, float]:

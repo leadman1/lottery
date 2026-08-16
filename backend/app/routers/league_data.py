@@ -323,8 +323,14 @@ def get_schedule(
             query = query.filter(LeagueMatch.round_number == round_num)
         
         if status:
-            query = query.filter(LeagueMatch.status == status)
+            # 支持多种状态值
+            if status == 'finished':
+                # finished 表示有比分记录的比赛
+                query = query.filter(LeagueMatch.home_score.isnot(None))
+            else:
+                query = query.filter(LeagueMatch.status == status)
         
+        # 添加无结果标记（用于前端判断是否显示积分榜）
         matches = query.order_by(
             LeagueMatch.round_number.asc(),
             LeagueMatch.match_date.asc()

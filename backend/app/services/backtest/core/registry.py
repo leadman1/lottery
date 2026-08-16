@@ -144,7 +144,7 @@ class TradeResult:
     """交易结果"""
     trade: Trade
     won: bool
-    profit: float  # 盈利（含本金）
+    profit: float  # 净利润（赢时=(赔率-1)*本金；输时=-本金）
     actual_result: str  # home/draw/away
     score_home: int = None
     score_away: int = None

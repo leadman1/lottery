@@ -353,7 +353,9 @@ class BacktestCore:
         # 计算结果
         actual_result = match.result
         won = (direction == actual_result)
-        profit = odds * self.config.stake_amount if won else -self.config.stake_amount
+        # 赢时利润为净利润：(赔率-1) × 本金；输时损失全部本金。
+        # 注意：不能用 odds * stake（那会把本金也算作利润，导致 ROI/期望值被放大一倍）。
+        profit = (odds - 1) * self.config.stake_amount if won else -self.config.stake_amount
         
         trade_result = TradeResult(
             trade=trade,

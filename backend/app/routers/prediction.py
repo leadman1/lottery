@@ -517,6 +517,7 @@ def predict_all_matches(db: Session = Depends(get_db)):
                 "ev": existing.ev or 0,
                 "ev_pass": existing.ev_pass or False,
                 "recommendation": existing.recommendation or "",
+                "predicted_direction": existing.predicted_direction or "",
                 "value_bet": getattr(existing, 'value_bet', None),
                 "cold_surprise": getattr(existing, 'cold_surprise', None),
                 "trap_alert": getattr(existing, 'trap_alert', None),
@@ -599,6 +600,7 @@ def predict_all_matches(db: Session = Depends(get_db)):
                 "ev": kleague_result.get('ev', 0) or 0,
                 "ev_pass": kleague_result.get('ev_pass', False) or False,
                 "recommendation": kleague_result['final_recommendation']['summary'],
+                "predicted_direction": kleague_result['final_recommendation'].get('direction', '').replace('主胜', 'home').replace('客胜', 'away').replace('平局', 'draw') or '',
                 "odds": odds_data,
                 "six_dimension": {
                     "direction": kleague_result['predictions']['direction']['recommended'],
@@ -673,6 +675,7 @@ def predict_all_matches(db: Session = Depends(get_db)):
                     "ev": getattr(result, 'ev', 0) or 0,
                     "ev_pass": getattr(result, 'ev_pass', False) or False,
                     "recommendation": result.recommendation,
+                    "predicted_direction": predicted_direction,
                     "value_bet": result.value_bet,
                     "cold_surprise": getattr(result, 'cold_surprise', None),
                     "trap_alert": getattr(result, 'trap_alert', None),

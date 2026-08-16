@@ -302,61 +302,113 @@ export default function Prediction() {
       },
     },
     {
-      title: '推荐',
-      key: 'recommendation',
-      width: 140,
+      title: '预测方向',
+      key: 'predicted_direction',
+      width: 100,
       render: (_: unknown, r: PredictionItem) => {
-        // 根据推荐文字判断方向
-        const rec = r.recommendation || ''
+        // 优先使用predicted_direction字段
+        const dirMap: Record<string, string> = {
+          'home': '主胜',
+          'draw': '平',
+          'away': '客胜'
+        }
+        
+        // 获取预测方向
         let direction = ''
         let bgColor = '#f5f5f5'
         let textColor = '#666'
         
-        if (rec.includes('主胜')) {
-          direction = '主胜'
-          bgColor = '#fff1f0'
-          textColor = '#f5222d'
-        } else if (rec.includes('客胜')) {
-          direction = '客胜'
-          bgColor = '#e6f7ff'
-          textColor = '#1890ff'
-        } else if (rec.includes('平')) {
-          direction = '平'
-          bgColor = '#fff7e6'
-          textColor = '#fa8c16'
+        if (r.predicted_direction && dirMap[r.predicted_direction]) {
+          direction = dirMap[r.predicted_direction]
         } else {
-          direction = '待定'
-          bgColor = '#f5f5f5'
-          textColor = '#999'
+          // 如果没有predicted_direction，根据概率最大确定方向
+          const probs = [
+            { dir: 'home', prob: r.home_win_prob, cn: '主胜' },
+            { dir: 'draw', prob: r.draw_prob, cn: '平' },
+            { dir: 'away', prob: r.away_win_prob, cn: '客胜' }
+          ]
+          const maxProb = probs.reduce((max, p) => p.prob > max.prob ? p : max, probs[0])
+          direction = maxProb.cn
         }
         
-        // 根据置信度显示星级
+        // 根据方向设置颜色
+        if (direction === '主胜') {
+          bgColor = '#fff1f0'
+          textColor = '#f5222d'
+        } else if (direction === '客胜') {
+          bgColor = '#e6f7ff'
+          textColor = '#1890ff'
+        } else if (direction === '平') {
+          bgColor = '#fff7e6'
+          textColor = '#fa8c16'
+        }
+        
+        return (
+          <span style={{ 
+            backgroundColor: bgColor, 
+            color: textColor,
+            padding: '4px 12px',
+            borderRadius: 4,
+            fontSize: 13,
+            fontWeight: 'bold',
+            display: 'inline-block'
+          }}>
+            {direction}
+          </span>
+        )
+      },
+    },
+    {
+      title: '推荐',
+      key: 'recommendation',
+      width: 160,
+      render: (_: unknown, r: PredictionItem) => {
+        const rec = r.recommendation || ''
+        
+        // 根据推荐文字判断星级
         const conf = r.confidence || 0
         let stars = ''
-        if (conf >= 0.7) {
+        let recType = '观望'
+        
+        if (rec.includes('强烈推荐') || conf >= 0.7) {
           stars = '⭐⭐⭐⭐⭐'
-        } else if (conf >= 0.5) {
+          recType = '强烈推荐'
+        } else if (rec.includes('推荐') || conf >= 0.5) {
           stars = '⭐⭐⭐⭐'
-        } else if (conf >= 0.3) {
+          recType = '推荐'
+        } else if (rec.includes('谨慎') || conf >= 0.3) {
           stars = '⭐⭐⭐'
-        } else if (conf >= 0.1) {
-          stars = '⭐⭐'
+          recType = '谨慎'
         } else {
-          stars = '⭐'
+          stars = '⭐⭐'
+          recType = '观望'
+        }
+        
+        // 推荐类型颜色
+        let recBgColor = '#f5f5f5'
+        let recTextColor = '#999'
+        if (rec.includes('强烈')) {
+          recBgColor = '#fff1f0'
+          recTextColor = '#f5222d'
+        } else if (rec.includes('推荐')) {
+          recBgColor = '#e6f7ff'
+          recTextColor = '#1890ff'
+        } else if (rec.includes('谨慎')) {
+          recBgColor = '#fff7e6'
+          recTextColor = '#fa8c16'
         }
         
         return (
           <Space direction="vertical" size={0} style={{ textAlign: 'left' }}>
             <span style={{ 
-              backgroundColor: bgColor, 
-              color: textColor,
+              backgroundColor: recBgColor, 
+              color: recTextColor,
               padding: '2px 8px',
               borderRadius: 4,
-              fontSize: 12,
-              fontWeight: 'bold',
+              fontSize: 11,
               display: 'inline-block'
             }}>
-              {stars} {direction}
+              {stars} {recType}
             </span>
             <span style={{ fontSize: 10, color: '#999' }}>
               {`${(r.home_win_prob * 100).toFixed(0)}%/${(r.draw_prob * 100).toFixed(0)}%/${(r.away_win_prob * 100).toFixed(0)}%`}

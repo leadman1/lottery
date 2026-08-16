@@ -63,18 +63,36 @@ class DoubleBetMatch:
     confidence: float
     
     # 所有双选选项
-    double_options: List[DoubleOption] = None
+    double_options: List[DoubleOption]
     
     # 最佳双选
-    best_double: Optional[DoubleOption] = None
+    best_double: Optional[DoubleOption]
     
     # 是否推荐
-    recommended: bool = False
-    recommend_reason: str = ""
+    recommended: bool
+    recommend_reason: str
     
-    def __post_init__(self):
-        if self.double_options is None:
-            self.double_options = []
+    def __init__(self, match_id: int, league: str, home_team: str, away_team: str, 
+                 match_time: str, prob_home: float, prob_draw: float, prob_away: float,
+                 odds_home: float, odds_draw: float, odds_away: float, confidence: float,
+                 double_options: List[DoubleOption] = None, best_double: Optional[DoubleOption] = None,
+                 recommended: bool = False, recommend_reason: str = ""):
+        self.match_id = match_id
+        self.league = league
+        self.home_team = home_team
+        self.away_team = away_team
+        self.match_time = match_time
+        self.prob_home = prob_home
+        self.prob_draw = prob_draw
+        self.prob_away = prob_away
+        self.odds_home = odds_home
+        self.odds_draw = odds_draw
+        self.odds_away = odds_away
+        self.confidence = confidence
+        self.double_options = double_options or []
+        self.best_double = best_double
+        self.recommended = recommended
+        self.recommend_reason = recommend_reason
 
 
 @dataclass
@@ -147,11 +165,15 @@ class DoubleParlayService:
         
         for d1, d2, p1, p2, o1, o2 in combos:
             prob_sum = p1 + p2
-            if prob_sum <= 0:
+            if prob_sum <= 0 or not o1 or not o2:
                 continue
-                
-            double_odds = round(1.0 / prob_sum, 3)
-            ev = round(prob_sum * double_odds - 1, 4)
+
+            # 庄家双选实际可获得赔率（由两方向单方赔率推导）
+            bookmaker_double_odds = 1.0 / (1.0 / o1 + 1.0 / o2)
+
+            # 计算EV：模型命中概率 × 实际可获赔率 - 1（修复前用公允赔率 1/prob_sum，导致 EV 恒为 0）
+            ev = round(prob_sum * bookmaker_double_odds - 1, 4)
+            double_odds = round(bookmaker_double_odds, 3)
             
             options.append(DoubleOption(
                 direction1=d1,

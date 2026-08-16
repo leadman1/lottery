@@ -79,7 +79,7 @@ export default function DoubleParlay() {
     target_profit: 1,
     max_round_losses: 8,
   });
-  const [selectedRecord, setSelectedRecord] = useState<Record | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState<ParlayRec | null>(null);
   const [generating, setGenerating] = useState(false);
   const [records, setRecords] = useState<ParlayRec[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -277,7 +277,7 @@ export default function DoubleParlay() {
     {
       title: '投注内容',
       key: 'matches',
-      render: (_: any, r: Record) => (
+      render: (_: any, r: ParlayRec) => (
         <div style={{ fontSize: 12 }}>
           {r.matches?.map((m: any, i: number) => (
             <div key={i}>

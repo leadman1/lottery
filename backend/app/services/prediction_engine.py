@@ -157,9 +157,10 @@ class PredictionResult:
 class PredictionEngine:
     """多因子预测引擎 v3.0 - 扩展三源融合框架"""
 
-    def __init__(self, league: str = None):
+    def __init__(self, league: str = None, db: Session = None):
         """初始化预测引擎，可指定联赛"""
         self.league = league
+        self.db = db
         self.params = get_predict_params(league)
     
     @property
@@ -176,6 +177,9 @@ class PredictionEngine:
 
     def predict(self, match_id: int, db: Session, league: str = None) -> PredictionResult | None:
         """对指定比赛执行完整预测（v3.0三源融合框架）"""
+        # 保存 db 会话，供 _calc_elo_prob 中 IndependentEloCalculator 使用
+        self.db = db
+
         match = db.query(Match).filter(Match.id == match_id).first()
         if not match:
             return None
@@ -265,6 +269,9 @@ class PredictionEngine:
             three_source_prob, h2h_prob, injury_adj
         )
 
+        # ============ 价值投注检测（提前至仲裁前，确保仲裁层拿到真实 value_bet）============
+        value_bet = self._detect_value_bet(final_prob, odds, market_prob)
+
         # ============ 第四步：后续处理 ============
         
         # 泊松比分预测
@@ -319,9 +326,6 @@ class PredictionEngine:
             final_prob, arbitration, confidence, prob_diff, confidence_pass
         )
 
-        # 价值投注检测
-        value_bet = self._detect_value_bet(final_prob, odds, market_prob)
-        
         # 冷门发现检测
         cold_surprise = self._detect_cold_surprise(final_prob, odds) if self.params.enable_cold_surprise else None
         

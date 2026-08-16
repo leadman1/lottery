@@ -62,6 +62,15 @@ class PredictionLeagueParams:
     weight_elo: float = 0.30          # Elo基线概率权重
     weight_market: float = 0.45        # 市场赔率去水概率权重
     weight_poisson: float = 0.25       # 泊松分布概率权重
+
+    # ============ 旧版六因子权重（保留，与 LeagueConfig DB 列 / get_weights 对齐）============
+    # 注意：这些字段必须与数据库 LeagueConfig 表的列名保持一致，否则 _get_db_params
+    # 构造 PredictionLeagueParams 时会抛出 TypeError 被 except 吞掉，导致整份 DB 配置失效。
+    weight_odds: float = 0.20          # 赔率市场共识权重（旧）
+    weight_form: float = 0.30          # 近况状态权重（旧）
+    weight_h2h: float = 0.10           # 历史交锋权重（旧）
+    weight_injury: float = 0.10        # 伤停影响权重（旧）
+    weight_league: float = 0.05        # 联赛特性权重（旧）
     
     # ============ 修正因子（叠加层）============
     enable_h2h: bool = True            # 启用交锋修正

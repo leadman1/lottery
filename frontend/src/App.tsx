@@ -13,8 +13,6 @@ import ParlayGenerator from './pages/ParlayGenerator'
 import ParlayStats from './pages/ParlayStats'
 import DailyParlay from './pages/DailyParlay'
 import DoubleParlay from './pages/DoubleParlay'
-import ValueDouble from './pages/ValueDouble'
-import ValueDoubleV2 from './pages/ValueDoubleV2'
 import Backtest from './pages/Backtest'
 import LeagueDataCenter from './pages/LeagueDataCenter'
 import TeamDetail from './pages/LeagueDataCenter/TeamDetail'
@@ -40,8 +38,6 @@ function App() {
           <Route path="parlay-stats" element={<ParlayStats />} />
           <Route path="daily-parlay" element={<DailyParlay />} />
           <Route path="double-parlay" element={<DoubleParlay />} />
-          <Route path="value-double" element={<ValueDouble />} />
-          <Route path="value-double-v2" element={<ValueDoubleV2 />} />
           <Route path="backtest" element={<Backtest />} />
           <Route path="league/:leagueCode" element={<LeagueDataCenter />} />
           <Route path="league/:leagueCode/:season" element={<LeagueDataCenter />} />

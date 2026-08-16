@@ -13,7 +13,6 @@ import {
   LinkOutlined,
   ExperimentOutlined,
   FireOutlined,
-  DollarOutlined,
   DatabaseOutlined,
   UploadOutlined,
 } from '@ant-design/icons'
@@ -33,8 +32,6 @@ const menuItems = [
   { key: '/parlay', icon: <LinkOutlined />, label: '组单生成' },
   { key: '/daily-parlay', icon: <FireOutlined />, label: '每日2串1' },
   { key: '/double-parlay', icon: <ThunderboltOutlined />, label: '双选2串1' },
-    { key: '/value-double', icon: <DollarOutlined />, label: '高赔双选' },
-        { key: '/value-double-v2', icon: <ThunderboltOutlined />, label: '双选策略V2' },
     { key: '/backtest', icon: <ExperimentOutlined />, label: '回测系统' },
       { key: '/league/K1', icon: <DatabaseOutlined />, label: '联赛数据' },
 ]

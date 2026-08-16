@@ -353,7 +353,7 @@ class DynamicEloCalculator:
         return {
             'total': len(results),
             'updated': len(updates),
-            'errors': len(errors),
+            'error_count': len(errors),
             'updates': updates,
             'errors': errors
         }

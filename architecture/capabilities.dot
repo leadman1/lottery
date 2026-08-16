@@ -1,0 +1,81 @@
+// 彩票预测系统 - 业务能力视图
+// 技能: system-modeler + graphviz
+// 展示系统的核心业务能力和数据流向
+
+digraph LotteryCapabilities {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Microsoft YaHei"];
+    edge [fontname="Microsoft YaHei"];
+    
+    label="彩票预测系统 - 业务能力视图";
+    labelloc=t;
+    fontsize=16;
+    
+    // ====== 用户层 ======
+    subgraph cluster_users {
+        label="用户角色";
+        style=dashed;
+        color=gray;
+        
+        普通用户 [label="普通投注用户", shape=person];
+        分析师 [label="数据分析师", shape=person];
+        管理员 [label="系统管理员", shape=person];
+    }
+    
+    // ====== 业务能力层 ======
+    数据采集 [label="1. 数据采集\n竞彩网|澳客网|API-Football", shape=ellipse, style=filled, fillcolor=lightblue];
+    数据处理 [label="2. 数据处理\n赔率解析|赛果核对|球队映射", shape=ellipse, style=filled, fillcolor=lightblue];
+    ELO计算 [label="3. ELO评分计算\n球队实力量化|历史追溯", shape=ellipse, style=filled, fillcolor=lightblue];
+    预测分析 [label="4. 比赛预测\nEV计算|置信度|三源融合", shape=ellipse, style=filled, fillcolor=lightgreen];
+    回测验证 [label="5. 回测验证\n策略评估|命中率统计|ROI分析", shape=ellipse, style=filled, fillcolor=lightyellow];
+    组单推荐 [label="6. 组单推荐\n2串1|4串1|高赔双选|价值投注", shape=ellipse, style=filled, fillcolor=lightpink];
+    投注管理 [label="7. 投注管理\n投注单|记录追踪|盈亏统计", shape=ellipse, style=filled, fillcolor=lavender];
+    数据展示 [label="8. 数据展示\n积分榜|赛程|分析报告", shape=ellipse, style=filled, fillcolor=lightgray];
+    
+    // ====== 数据存储层 ======
+    subgraph cluster_data_stores {
+        label="数据存储";
+        style=solid;
+        color=darkorange;
+        
+        实时数据库 [label="实时数据\n(主数据库)", shape=cylinder, style=filled, fillcolor=lightyellow];
+        历史数据库 [label="历史数据\n(回测数据源)", shape=cylinder, style=filled, fillcolor=lightyellow];
+        联赛配置 [label="联赛配置\nleagues.json", shape=cylinder, style=filled, fillcolor=lightyellow];
+    }
+    
+    // ====== 能力间关系 ======
+    数据采集 -> 数据处理 [label="原始数据"];
+    数据处理 -> ELO计算 [label="处理后数据"];
+    数据处理 -> 预测分析 [label="赔率/球队"];
+    ELO计算 -> 预测分析 [label="ELO评分"];
+    ELO计算 -> 历史数据库 [label="历史ELO"];
+    预测分析 -> 回测验证 [label="预测结果"];
+    回测验证 -> 组单推荐 [label="验证策略"];
+    历史数据库 -> 回测验证 [label="历史赛果"];
+    组单推荐 -> 投注管理 [label="推荐方案"];
+    投注管理 -> 数据展示 [label="投注记录"];
+    ELO计算 -> 数据展示 [label="实时排名"];
+    预测分析 -> 数据展示 [label="预测分析"];
+    
+    // ====== 用户交互 ======
+    普通用户 -> 组单推荐 [label="查看推荐"];
+    普通用户 -> 投注管理 [label="下单投注"];
+    普通用户 -> 数据展示 [label="查看数据"];
+    
+    分析师 -> 回测验证 [label="策略回测"];
+    分析师 -> 预测分析 [label="分析模型"];
+    
+    管理员 -> 数据采集 [label="触发采集"];
+    管理员 -> ELO计算 [label="手动更新"];
+    
+    // ====== 外部数据源 ======
+    竞彩网 [label="竞彩网", shape=component, style=dashed];
+    澳客网 [label="澳客网", shape=component, style=dashed];
+    API足球 [label="API-Football", shape=component, style=dashed];
+    
+    数据采集 -> 竞彩网 [label="爬取"];
+    数据采集 -> 澳客网 [label="爬取"];
+    数据采集 -> API足球 [label="获取"];
+    
+    数据采集 -> 实时数据库 [label="写入"];
+}

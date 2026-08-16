@@ -1,0 +1,129 @@
+// 彩票预测系统 - 后端依赖关系图
+// 技能: dependency-impact-analyzer + graphviz
+// 展示后端模块间的依赖关系
+
+digraph BackendDependencies {
+    rankdir=TB;
+    node [shape=box, style=rounded, fontname="Microsoft YaHei"];
+    edge [fontname="Microsoft YaHei"];
+    
+    label="彩票预测系统 - 后端模块依赖关系";
+    labelloc=t;
+    fontsize=16;
+    
+    // ====== 入口 ======
+    main [label="main.py\nFastAPI入口", shape=ellipse, style=filled, fillcolor=coral];
+    
+    // ====== 核心模块 ======
+    config [label="config.py\n配置管理", shape=box, style=filled, fillcolor=lightyellow];
+    database [label="database.py\n数据库连接", shape=box, style=filled, fillcolor=lightyellow];
+    
+    // ====== Routers ======
+    subgraph cluster_routers {
+        label="Routers (20个)";
+        style=solid;
+        color=darkblue;
+        
+        router_core [label="核心路由\nprediction|match|team\nelo|fetch", shape=box, style=filled, fillcolor=lightblue];
+        router_parlay [label="投注路由\nparlay|daily_parlay\nbet_slip|double_parlay", shape=box, style=filled, fillcolor=lightblue];
+        router_analysis [label="分析路由\nbacktest|analyzer\nhistory|league_data", shape=box, style=filled, fillcolor=lightblue];
+        router_manage [label="管理路由\nelo_management|team_elo_v2\ngit_backup|data_import", shape=box, style=filled, fillcolor=lightblue];
+    }
+    
+    // ====== Services ======
+    subgraph cluster_services {
+        label="Services";
+        style=solid;
+        color=darkgreen;
+        
+        // 核心服务
+        prediction_engine [label="Prediction Engine\n预测引擎", shape=component, style=filled, fillcolor=lightgreen];
+        elo_service [label="Elo Services\nELO计算", shape=component, style=filled, fillcolor=lightgreen];
+        
+        // 采集服务
+        jingcai_scraper [label="Jingcai Scraper\n竞彩采集", shape=component, style=filled, fillcolor=mistyrose];
+        okooo_scraper [label="Okooo Scraper\n澳客采集", shape=component, style=filled, fillcolor=mistyrose];
+        
+        // 组单服务
+        auto_parlay [label="Auto Parlay\n自动组单", shape=component, style=filled, fillcolor=lavender];
+        daily_parlay [label="Daily Parlay\n每日推荐", shape=component, style=filled, fillcolor=lavender];
+        value_double [label="Value Double\n价值投注", shape=component, style=filled, fillcolor=lavender];
+        
+        // 调度服务
+        scheduler [label="Scheduler\n定时调度", shape=component, style=filled, fillcolor=lightyellow];
+        
+        // 回测服务
+        backtest [label="Backtest Engine\n回测引擎", shape=component, style=filled, fillcolor=lightpink];
+        
+        // K联赛服务
+        kleague [label="KLeague Services\nK联赛预测", shape=component, style=filled, fillcolor=lightcyan];
+    }
+    
+    // ====== Models ======
+    subgraph cluster_models {
+        label="Models (数据模型)";
+        style=solid;
+        color=darkorange;
+        
+        models [label="team|prediction|odds\nleague_elo|team_elo_v2\nparlay_record|bet_slip\nleague_config", shape=note, style=filled, fillcolor=wheat];
+    }
+    
+    // ====== Schemas ======
+    schemas [label="Schemas\nPydantic验证", shape=note, style=filled, fillcolor=wheat];
+    
+    // ====== 依赖关系 ======
+    main -> config [label="导入"];
+    main -> database [label="导入"];
+    main -> router_core [label="注册"];
+    main -> router_parlay [label="注册"];
+    main -> router_analysis [label="注册"];
+    main -> router_manage [label="注册"];
+    main -> scheduler [label="启动"];
+    
+    // Router 依赖 Services
+    router_core -> prediction_engine [label="调用"];
+    router_core -> elo_service [label="调用"];
+    router_core -> models [label="ORM"];
+    
+    router_parlay -> auto_parlay [label="调用"];
+    router_parlay -> daily_parlay [label="调用"];
+    router_parlay -> value_double [label="调用"];
+    router_parlay -> models [label="ORM"];
+    
+    router_analysis -> backtest [label="调用"];
+    router_analysis -> models [label="ORM"];
+    
+    // Services 内部依赖
+    prediction_engine -> models [label="读写"];
+    prediction_engine -> schemas [label="验证"];
+    prediction_engine -> elo_service [label="获取ELO"];
+    
+    elo_service -> models [label="读写"];
+    elo_service -> database [label="连接"];
+    
+    jingcai_scraper -> models [label="写入"];
+    okooo_scraper -> models [label="写入"];
+    
+    auto_parlay -> prediction_engine [label="预测"];
+    auto_parlay -> models [label="查询"];
+    
+    daily_parlay -> prediction_engine [label="预测"];
+    daily_parlay -> auto_parlay [label="组单"];
+    
+    value_double -> prediction_engine [label="预测"];
+    value_double -> elo_service [label="ELO"];
+    
+    scheduler -> jingcai_scraper [label="触发"];
+    scheduler -> elo_service [label="触发"];
+    
+    backtest -> models [label="查询"];
+    backtest -> schemas [label="验证"];
+    
+    kleague -> models [label="读写"];
+    kleague -> elo_service [label="ELO"];
+    
+    // 所有服务依赖 config 和 database
+    services_group [label="", shape=point, width=0];
+    config -> services_group [style=invis];
+    database -> services_group [style=invis];
+}
